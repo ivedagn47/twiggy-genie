@@ -34,7 +34,20 @@ npm run dev
 
 ## Test token
 
-To be documented: `POST /api/eval/token` returns a bearer token for the MCP endpoint at `/mcp`.
+`POST /api/eval/token` creates a fresh user with the given profile and returns a bearer token for the API and the MCP endpoint at `/mcp`. Every field except `diet` is optional (`city` defaults to Bengaluru).
+
+```bash
+curl -s -X POST http://localhost:8000/api/eval/token \
+  -H 'content-type: application/json' \
+  -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+# {"token": "tg_..."}
+```
+
+Send it as `Authorization: Bearer tg_...` to `/mcp` (for example in MCP Inspector) or to any `/api` route. Tokens last 7 days (`ACCESS_TOKEN_TTL_MINUTES`), and `POST /api/auth/logout` revokes one. Set `ENABLE_EVAL_TOKEN=false` to switch the endpoint off.
+
+Regular accounts use `POST /api/auth/signup` and `POST /api/auth/login`. Both return a token and also set it as an httpOnly cookie for the web app.
+
+If you deploy the API, add its host name to `MCP_ALLOWED_HOSTS`, or `/mcp` answers `421 Misdirected Request`.
 
 ## Evals
 

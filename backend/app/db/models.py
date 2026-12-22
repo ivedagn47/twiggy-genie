@@ -67,6 +67,19 @@ class User(Base):
     created_at: Mapped[datetime] = _now_col()
 
 
+class AuthToken(Base):
+    """Opaque bearer token. Only its SHA-256 is stored; revoking sets revoked_at."""
+
+    __tablename__ = "auth_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _now_col()
+
+
 class Restaurant(Base):
     __tablename__ = "restaurants"
     id: Mapped[str] = mapped_column(String(8), primary_key=True)

@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Setup only: folder layout, dependencies, env examples, database schema and migration, and the dataset loader are in place. No API routes, MCP tools, agent, simulator, guardrails or UI exist yet. The user wants setup and implementation kept as separate steps: don't implement features unless asked.
+Built so far: setup (layout, dependencies, schema, migrations, dataset loader) and auth (signup, login, logout, `/me`, eval token, and bearer auth on `/mcp`). Not built: the commerce API, MCP tools, agent, simulator, guardrails, UI and evals. The user works one piece at a time: implement only what is asked.
+
+Auth, in short (details in ARCHITECTURE.md): every entry point authenticates through `authenticate_request` in `backend/app/api/deps.py`. REST routes take `CurrentUser`. MCP tools must get the user from `current_user_id(ctx)` in `backend/app/mcp/auth.py`, never from tool arguments. Tests use a separate `<db>_test` database, which `backend/tests/conftest.py` creates; Postgres must be running.
 
 - [problem_statement.md](problem_statement.md): the full brief, scoring checklist, hidden-test description and walkthrough questions. Read it before designing anything.
 - [data/twiggy_genie_v1/](data/twiggy_genie_v1/): seed data (120 restaurants, 3,000 dishes, 40 sample intents); field docs in its README.
@@ -84,7 +86,9 @@ How the pieces fit:
 
 ## Library and environment gotchas
 
-- The Python MCP SDK is at 2.x: `FastMCP` was renamed `MCPServer` (`from mcp.server.mcpserver import MCPServer`). To mount it in FastAPI, build `mcp.streamable_http_app(streamable_http_path="/mcp")` and mount it at `/` **after** the FastAPI routes, then run `mcp.session_manager.run()` inside FastAPI's lifespan. Mounting at `/mcp` instead makes the endpoint `/mcp/` and causes redirects.
+- The Python MCP SDK is at 2.x: `FastMCP` was renamed `MCPServer` (`from mcp.server.mcpserver import MCPServer`). To mount it in FastAPI, build `mcp.streamable_http_app(streamable_http_path="/mcp")` and mount it at `/` **after** the FastAPI routes, then run `mcp.session_manager.run()` inside FastAPI's lifespan. Mounting at `/mcp` instead makes the endpoint `/mcp/` and causes redirects. `backend/app/main.py` already does this.
+- The MCP transport rejects any Host header not listed in `MCP_ALLOWED_HOSTS` with 421. A bare `localhost`, with no port, must be listed on its own, and the deployed host must be added.
+- The MCP session manager's task group has to be entered and exited in the same task. That's why the test `client` fixture runs the app lifespan in its own asyncio task.
 - Neon needs SSL. The project uses SQLAlchemy async with psycopg 3: `postgresql+psycopg://…?sslmode=require` (asyncpg would reject `sslmode`). The engine sets `pool_pre_ping`, because Neon drops idle connections.
 
 ## Evals (M6)

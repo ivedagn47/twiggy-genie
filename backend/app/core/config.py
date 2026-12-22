@@ -11,9 +11,20 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://twiggy:twiggy@localhost:5432/twiggy"
-    auth_secret: str = "dev-secret-change-me"
     access_token_ttl_minutes: int = 60 * 24 * 7
     cors_origins: list[str] = ["http://localhost:3000"]
+    # Web app session cookie. In production set COOKIE_SECURE=true.
+    cookie_name: str = "twiggy_token"
+    cookie_secure: bool = False
+    cookie_samesite: str = "lax"
+    # Host headers /mcp accepts (DNS-rebinding protection). Add the deployed host, e.g. "api.example.com".
+    mcp_allowed_hosts: list[str] = [
+        "localhost",
+        "localhost:*",
+        "127.0.0.1",
+        "127.0.0.1:*",
+        "[::1]:*",
+    ]
 
     confirmation_ttl_seconds: int = 300
     high_value_threshold: int = 2000
