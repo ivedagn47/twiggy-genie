@@ -1,0 +1,16 @@
+# Local Postgres for development. Production uses Neon.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: twiggy
+      POSTGRES_DB: twiggy
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twiggy"]
+      interval: 2s
+      retries: 15
+volumes:
+  pgdata:
