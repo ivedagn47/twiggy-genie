@@ -302,3 +302,60 @@ async def test_unconfigured_llm_returns_503(client, user):
         assert r.status_code == 503
     finally:
         rt.llm = saved
+
+
+# ---------- button actions and history (used by the web UI) ----------
+
+
+async def act_(client, h, thread, action, confirmation_id=None) -> Turn:
+    body = {"thread_id": thread, "action": {"type": action, "confirmation_id": confirmation_id}}
+    r = await client.post("/api/genie/chat", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    return Turn(r.text)
+
+
+async def test_confirm_button_places_without_the_llm(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")
+    cid = t.of("awaiting_confirmation")[0]["confirmation_id"]
+    t2 = await act_(client, user, t.thread, "confirm", cid)
+    assert t2.done["outcome"] == "placed" and t2.done["input_tokens"] == 0  # no LLM call
+
+
+async def test_stale_button_never_places(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")
+    t2 = await act_(client, user, t.thread, "confirm", "00000000-0000-0000-0000-000000000000")
+    assert "place_order" not in t2.tools and "older preview" in t2.text
+    assert await order_count() == 0
+
+
+async def test_decline_button(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")
+    cid = t.of("awaiting_confirmation")[0]["confirmation_id"]
+    t2 = await act_(client, user, t.thread, "decline", cid)
+    assert t2.done["outcome"] == "declined" and await order_count() == 0
+
+
+async def test_action_needs_a_thread(client, llm, user):
+    r = await client.post("/api/genie/chat", json={"action": {"type": "confirm"}}, headers=user)
+    assert r.status_code == 422
+
+
+async def test_thread_history_restores_chat_and_pending(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added a dosa.")
+    t = await say(client, user, "a masala dosa")
+    h = (await client.get(f"/api/genie/threads/{t.thread}", headers=user)).json()
+    assert h["messages"][0] == {"role": "user", "text": "a masala dosa"}
+    assert any("Shall I place this order?" in m["text"] for m in h["messages"])
+    assert h["awaiting"]["kind"] == "confirm_order"
+    other = (await client.post("/api/eval/token", json=VEG_PEANUT)).json()["token"]
+    r = await client.get(
+        f"/api/genie/threads/{t.thread}", headers={"authorization": f"Bearer {other}"}
+    )
+    assert r.status_code == 404

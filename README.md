@@ -29,8 +29,10 @@ cd frontend
 cp .env.example .env.local
 npm install
 npm run gen:api                    # TypeScript types from the FastAPI OpenAPI schema
-npm run dev
+npm run dev                        # http://localhost:3000
 ```
+
+Open http://localhost:3000, sign up and chat with Genie. Next.js proxies `/api/*` to the backend at `BACKEND_URL` (default `http://127.0.0.1:8000`), so the browser only talks to one origin and the login cookie is first-party.
 
 ## Test token
 
@@ -91,10 +93,10 @@ If you deploy the API, add its host name to `MCP_ALLOWED_HOSTS`, or `/mcp` answe
 
 ## Genie (chat agent)
 
-Genie needs an LLM with tool calling through an OpenAI-compatible endpoint. Only free models are used.
+Genie needs an LLM with tool calling. Only free models are used.
 
 1. Get a free Gemini API key from Google AI Studio.
-2. In `backend/.env`, set `LLM_API_KEY` to the key and `LLM_MODEL` to a Gemini model id. `LLM_BASE_URL` already points at Gemini's OpenAI-compatible endpoint.
+2. In `backend/.env`, set `LLM_API_KEY` to the key and `LLM_MODEL` to a Gemini model id. While `LLM_BASE_URL` points at Gemini (the default), Genie uses Google's native client, because Gemini 3 models return a thought signature with each tool call that must be sent back. Any other OpenAI-compatible endpoint (OpenRouter, Groq) uses the OpenAI client.
 3. Restart the backend.
 
 Without a key, `POST /api/genie/chat` answers `503`.
@@ -105,9 +107,25 @@ curl -N -X POST http://localhost:8000/api/genie/chat \
   -d '{"message": "something spicy under 300 that arrives in 30 minutes"}'
 ```
 
-The reply is a stream of Server-Sent Events: `text`, `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation` and `done`. To continue the conversation, send the `thread_id` from the first `thread` event. When Genie shows a preview and asks "Shall I place this order?", reply on the same thread.
+The reply is a stream of Server-Sent Events: `text`, `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation` and `done`. To continue the conversation, send the `thread_id` from the first `thread` event. When Genie shows a preview and asks "Shall I place this order?", reply on the same thread, either in words or with a button action that skips the LLM:
 
-Genie hasn't been run against a real model yet; its tests use a scripted fake LLM. Model choice is still open: run Gemini, then compare free OpenRouter models, and record here which one is used and why.
+```json
+{"thread_id": "…", "action": {"type": "confirm", "confirmation_id": "<from awaiting_confirmation>"}}
+```
+
+An action whose `confirmation_id` doesn't match the paused preview is treated as a no. `GET /api/genie/threads/{id}` returns a thread's messages and pending confirmation, which the UI uses to restore a chat after a reload.
+
+Model choice is still open: Genie runs on `gemini-3.8-flash` (see Tests for its current state). The plan is to compare free OpenRouter models with the eval script and record here which one is used and why.
+
+## Tests
+
+```bash
+cd backend && uv run pytest          # 76 tests; Genie's use a scripted fake LLM
+cd frontend && npm test              # reducer, SSE parser, tool trace, safe markdown (Vitest)
+cd frontend && npm run e2e           # Playwright: sign up, preview, edit, confirm, using the real LLM
+```
+
+The E2E test starts the backend and `next dev` itself (or reuses ones already running on ports 8000 and 3000). Postgres must be running, and `backend/.env` must hold a working LLM key. It creates a new user and places a real order in the local database.
 
 ## Evals
 

@@ -120,7 +120,8 @@ It asks at most once per request. After the user answers, it acts on its best gu
 **State and streaming**
 - **Thread state:** saved per thread in Postgres by LangGraph's `AsyncPostgresSaver`, which creates its own `checkpoint*` tables at startup. The `genie_threads` table maps each thread to its user.
 - **Endpoint:** `POST /api/genie/chat` streams SSE events: `thread`, `text` (token by token from `act`, whole messages from fixed nodes), `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation`, `error` and `done`.
-- **Pauses:** use LangGraph `interrupt()`. While a thread is paused, the next message on that thread is the answer.
+- **Pauses:** use LangGraph `interrupt()`. While a thread is paused, the next message on that thread is the answer. It can be typed text, which the LLM classifies, or a structured `action` `{type: confirm|decline, confirmation_id}` from a UI button, which skips the LLM. For an order, the action's id must equal the paused preview's id; otherwise it counts as a no. `place_order` still checks the id on the server either way.
+- **History:** `GET /api/genie/threads/{id}` (owner only) reads the checkpoint and returns the visible messages plus the pending interrupt payload.
 
 **Run log.** Each turn writes a `genie_runs` row with:
 - the outcome (`clarify`, `preview`, `placed`, `fallback`, `constraints_unmet`, …)
@@ -128,7 +129,18 @@ It asks at most once per request. After the user answers, it acts on its best gu
 - the number of LLM calls and the input and output tokens
 - the cost (from `LLM_*_COST_PER_MTOK`), latency and any error
 
-**LLM.** Any OpenAI-compatible endpoint with tool calling (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`). The default is Gemini's OpenAI-compatible endpoint. Structured outputs use function calling. Tests swap in a scripted fake (`tests/fake_llm.py`) through the `GenieLLM` interface.
+**LLM.** `ChatModelLLM` wraps a LangChain chat model built from `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL`. Gemini's host gets the native `ChatGoogleGenerativeAI` client: Gemini 3 returns a thought signature with each tool call, and it must be sent back in the next request of the tool loop. The OpenAI-compatible client drops it, and Gemini then answers 400. `act` therefore keeps the model's whole message (content and `additional_kwargs`) in the loop. Any other endpoint uses `ChatOpenAI`. Structured outputs use function calling. Tests swap in a scripted fake (`tests/fake_llm.py`) through the `GenieLLM` interface.
+
+## Web UI
+
+`frontend/` (Next.js 16 App Router, Tailwind, shadcn/ui) is display only: it holds no LLM key and no business rule.
+
+- **One origin.** `next.config.ts` rewrites `/api/*` to FastAPI (`BACKEND_URL`), so the httpOnly `twiggy_token` cookie is first-party and the browser never learns the backend URL.
+- **Pages.** `/` (chat with the cart beside it), `/login` (log in or sign up) and `/profile` (edits through `PATCH /api/auth/me`). Each page's server component reads the cookie, checks it against `/api/auth/me` inside `<Suspense>` (required with `cacheComponents`), and redirects. Client components run the chat.
+- **Stream.** `fetch` POSTs to `/api/genie/chat` and reads the body as SSE (`src/lib/genie/sse.ts`). It doesn't use EventSource, because the request is a POST with a JSON body.
+- **State.** One reducer (`src/lib/genie/reducer.ts`) folds every event into the messages, each reply's tool calls, the cart, the latest preview and the pending confirmation.
+- **Rendering.** Model text goes through `react-markdown` with `skipHtml`. Links become plain text and images are dropped, so nothing from the model or restaurant data is inserted as HTML. The tool trace is a collapsible list (name, short argument summary, ok or error code). The cart panel shows items, quantities, subtotal, ETA, warnings, the preview and Confirm/No buttons. The buttons send the structured action described above.
+- **Reload.** The thread id is kept in `localStorage`; on load the chat calls `GET /api/genie/threads/{id}` and `GET /api/cart`.
 
 ## Data model
 
