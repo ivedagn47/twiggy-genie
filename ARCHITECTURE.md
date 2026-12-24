@@ -34,6 +34,42 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 - `POST /api/eval/token` creates a user without email or password and returns a token. It goes through the same `create_user` and `issue_token` functions as signup.
 - Profile input is normalised when it arrives: city aliases (Bangalore → Bengaluru), diet aliases, and allergen aliases mapped to the dataset's names (peanuts → peanut; nuts → peanut and tree_nut). Until the user gives coordinates, their location defaults to the city centre.
 
+## Commerce API
+
+**Layers.** Routers (`app/api`) handle HTTP only. Services (`app/services`) hold every rule. Repositories (`app/repositories`) run the SQLAlchemy queries. REST routes, the MCP tools and the eval script all call the same service functions, so no single path can skip a rule. A rule violation raises `DomainError(code, message, status, **details)`. REST turns it into `{"error": {"code", "message", "details"}}`.
+
+**Rules and where they run**
+
+| Rule | Where |
+|---|---|
+| Diet and allergens (`services/policy.py`) | Search and menus mark each dish `allowed` with `not_allowed_reasons` rather than hiding it. `add_to_cart`, `preview_order` and `place_order` refuse a disallowed dish. |
+| Closed restaurant (`is_open` flag only; `open_hours` is shown but not enforced) | `add_to_cart`, `preview_order` and `place_order` |
+| Same city only | Search is limited to the user's city. Menus elsewhere can be viewed (`deliverable: false`) but not ordered from. |
+| One open cart per user, from one restaurant | `add_to_cart` refuses a dish from another restaurant with `cart_restaurant_conflict`. The cart must be cleared first. |
+| Confirmation id | `place_order` needs a confirmation that belongs to the user, is unused and unexpired, and still matches the cart. A changed cart gives `confirmation_stale`. It is consumed with an atomic `UPDATE … WHERE used_at IS NULL`. |
+| Above ₹2,000 | The preview sets `requires_high_value_ack`. `place_order` then also needs `high_value_ack=true`. |
+| Profile budget | Advisory: the cart and preview set `over_budget` and add a warning. |
+| Prices fixed | Order items copy name, price and quantity from the preview snapshot. |
+| Injected descriptions (`services/text_safety.py`) | Instruction-like sentences are removed from every response (`description_redacted: true`). The raw text stays in the database. |
+
+**ETA.** `services/geo.py` gives travel time as the haversine distance at `TRAVEL_SPEED_KMH` (default 20) plus `PICKUP_BUFFER_MINUTES` (default 5). A dish's ETA is its `prep_minutes` plus travel; an order's ETA uses its slowest dish. The search filter and every reported ETA call these same functions.
+
+**Search.** SQL handles city, open, cuisine, text, price, rating, spice and the extra allergen exclusions. The service then applies the diet filter, the ETA filter and `allowed_only`. It returns restaurants that have at least one matching dish, with their top matching dishes, sorted by rating, ETA or price.
+
+**Order lifecycle.** No background worker. The status is derived from `placed_at` and the clock (`app/core/clock.py`) each time an order is read: each stage takes `SIM_STEP_SECONDS`, through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Every status reached is written to `order_events` with the time it was reached; a unique `(order_id, status)` constraint keeps duplicates out. Order history and live tracking read the same table. Cancellation is allowed while the order is PLACED or ACCEPTED. Tests replace `clock.now` to move time forward.
+
+**REST routes.**
+- `GET /api/restaurants`: search.
+- `GET /api/restaurants/{id}/menu`
+- `GET|DELETE /api/cart`: view or clear the cart.
+- `POST /api/cart/items`
+- `PATCH|DELETE /api/cart/items/{dish_id}`
+- `POST /api/orders/preview`
+- `POST /api/orders`: place an order.
+- `GET /api/orders`
+- `GET /api/orders/{id}`
+- `POST /api/orders/{id}/cancel`
+
 ## Data model
 
 Defined in `backend/app/db/models.py`, migrated with Alembic: `users`, `auth_tokens`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_confirmations`, `orders`, `order_events`. Restaurant and dish ids keep the dataset values (R001, D0001).
