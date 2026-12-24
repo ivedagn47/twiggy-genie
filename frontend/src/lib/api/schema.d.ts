@@ -251,6 +251,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/genie/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat
+         * @description Send a message to Genie and stream the reply as Server-Sent Events.
+         *
+         *     Events: `thread` {thread_id}, `text` {delta}, `tool_call` {id, name, args},
+         *     `tool_result` {id, name, ok, code, result}, `cart_updated` {cart},
+         *     `awaiting_confirmation` {kind, ...}, `error` {message}, `done` {outcome, tool_calls,
+         *     latency_ms, input_tokens, output_tokens}. If Genie is waiting for a yes, the next message
+         *     on the same thread is the answer.
+         */
+        post: operations["chat_api_genie_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -315,6 +341,16 @@ export interface components {
             requires_high_value_ack: boolean;
             /** Warnings */
             warnings: components["schemas"]["Notice"][];
+        };
+        /** ChatIn */
+        ChatIn: {
+            /** Message */
+            message: string;
+            /**
+             * Thread Id
+             * @description Omit to start a new conversation
+             */
+            thread_id?: string | null;
         };
         /**
          * Diet
@@ -1179,6 +1215,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_api_genie_chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

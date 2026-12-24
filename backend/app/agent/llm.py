@@ -1,0 +1,83 @@
+"""The LLM seam. Graph nodes talk to GenieLLM, so tests can swap in a scripted fake."""
+
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from langchain_core.messages import AIMessageChunk, BaseMessage, SystemMessage
+from langchain_openai import ChatOpenAI
+
+from app.agent import prompts
+from app.agent.state import Intent, ReplyDecision
+from app.core.config import Settings
+
+
+@dataclass
+class RunMetrics:
+    llm_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    tool_calls: list[dict] = field(default_factory=list)
+    outcome: str | None = None
+
+    def add_usage(self, usage: dict | None) -> None:
+        self.llm_calls += 1
+        if usage:
+            self.input_tokens += usage.get("input_tokens", 0)
+            self.output_tokens += usage.get("output_tokens", 0)
+
+
+class GenieLLM(Protocol):
+    model_name: str
+
+    async def understand(
+        self, messages: Sequence[BaseMessage], context: str, metrics: RunMetrics
+    ) -> Intent: ...
+
+    async def classify_reply(self, question: str, reply: str, metrics: RunMetrics) -> str: ...
+
+    def act(
+        self, messages: Sequence[BaseMessage], tools: list[dict], metrics: RunMetrics
+    ) -> AsyncIterator[AIMessageChunk]: ...
+
+
+class OpenAICompatibleLLM:
+    """Any OpenAI-compatible endpoint (Gemini, OpenRouter, Groq...)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.model_name = settings.llm_model
+        self.chat = ChatOpenAI(
+            model=settings.llm_model,
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            temperature=0,
+            stream_usage=True,
+            max_retries=2,
+            timeout=60,
+        )
+
+    async def understand(self, messages, context, metrics) -> Intent:
+        llm = self.chat.with_structured_output(Intent, method="function_calling", include_raw=True)
+        out = await llm.ainvoke([SystemMessage(prompts.UNDERSTAND + "\n\n" + context), *messages])
+        metrics.add_usage(getattr(out["raw"], "usage_metadata", None))
+        return out["parsed"] or Intent(intent="other", has_food_signal=False, refers_to_cart=False)
+
+    async def classify_reply(self, question, reply, metrics) -> str:
+        llm = self.chat.with_structured_output(
+            ReplyDecision, method="function_calling", include_raw=True
+        )
+        out = await llm.ainvoke(
+            [
+                SystemMessage(prompts.CLASSIFY),
+                ("user", f"Genie asked: {question}\nUser replied: {reply}"),
+            ]
+        )
+        metrics.add_usage(getattr(out["raw"], "usage_metadata", None))
+        return out["parsed"].decision if out["parsed"] else "change"
+
+    async def act(self, messages, tools, metrics) -> AsyncIterator[AIMessageChunk]:
+        usage = None
+        async for chunk in self.chat.bind_tools(tools).astream(list(messages)):
+            usage = chunk.usage_metadata or usage
+            yield chunk
+        metrics.add_usage(usage)

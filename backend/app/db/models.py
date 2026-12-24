@@ -183,3 +183,36 @@ class OrderEvent(Base):
     )
     status: Mapped[OrderStatus] = mapped_column(Enum(OrderStatus, name="order_status"))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GenieThread(Base):
+    """A Genie conversation. LangGraph's checkpointer stores its state under this id."""
+
+    __tablename__ = "genie_threads"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = _now_col()
+
+
+class GenieRun(Base):
+    """One user turn: what Genie did, how long it took and what it cost. Read by the evals."""
+
+    __tablename__ = "genie_runs"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("genie_threads.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    message: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(String(32))  # e.g. clarify, preview, placed
+    model: Mapped[str] = mapped_column(String(200))
+    tool_calls: Mapped[list] = mapped_column(JSONB)  # [{name, args, ok, code, ms}]
+    llm_calls: Mapped[int] = mapped_column(Integer)
+    input_tokens: Mapped[int] = mapped_column(Integer)
+    output_tokens: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now_col()
