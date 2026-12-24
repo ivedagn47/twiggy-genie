@@ -1,4 +1,6 @@
-# Local Postgres for development. Production uses Neon.
+# Local stack: Postgres and the backend. Production uses Neon for the database.
+#   docker compose up -d --wait            # db + backend on http://localhost:8000
+#   docker compose up -d --wait db         # only Postgres (backend run with uv)
 services:
   db:
     image: postgres:17
@@ -12,5 +14,27 @@ services:
       test: ["CMD-SHELL", "pg_isready -U twiggy"]
       interval: 2s
       retries: 15
+
+  backend:
+    build: ./backend
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["8000:8000"]
+    # Settings come from backend/.env, mounted read-only (never baked into the image).
+    # Variables set in the environment override it.
+    volumes:
+      - ./backend/.env:/app/.env:ro
+      - ./data:/data:ro
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy:twiggy@db:5432/twiggy
+      # Passed through only when set in your shell, e.g. to run evals on another model:
+      #   LLM_MODEL=google/gemma-4-31b-it:free docker compose up -d --wait backend
+      LLM_MODEL:
+      LLM_BASE_URL:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')"]
+      interval: 3s
+      retries: 40
+
 volumes:
   pgdata:

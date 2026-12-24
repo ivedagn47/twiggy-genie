@@ -13,7 +13,7 @@ from langgraph.types import Command
 from app.agent.graph import GenieContext
 from app.agent.llm import GenieLLM, RunMetrics
 from app.agent.tools import McpFactory, McpToolbox
-from app.core.config import get_settings
+from app.core.config import cost_usd, get_settings
 from app.db.models import GenieRun
 from app.db.session import SessionLocal
 
@@ -25,6 +25,23 @@ class GenieRuntime:
     graph: CompiledStateGraph
     llm: GenieLLM | None  # None until LLM_API_KEY and LLM_MODEL are set
     mcp_factory: McpFactory
+
+    @property
+    def model_name(self) -> str:
+        return self.llm.model_name if self.llm else ""
+
+
+def error_code(exc: BaseException) -> str:
+    """A coarse, safe category for the client: lets callers (and evals) tell a provider outage
+    or quota limit from a bug, without exposing the error text."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    name = type(exc).__name__.lower()
+    text = str(exc)[:300].lower()
+    if status == 429 or "ratelimit" in name or "resource_exhausted" in text or " 429" in text:
+        return "LLM_RATE_LIMITED"
+    if status in (500, 502, 503, 504) or "unavailable" in text or "timeout" in name:
+        return "LLM_UNAVAILABLE"
+    return "INTERNAL"
 
 
 async def thread_view(rt: GenieRuntime, thread_id: uuid.UUID) -> dict:
@@ -87,17 +104,19 @@ async def run_turn(
             root = root.exceptions[0]
         error = f"{type(root).__name__}: {root}"[:2000]
         metrics.outcome = "error"
-        yield {"type": "error", "message": "Genie ran into a problem. Please try again."}
+        yield {
+            "type": "error",
+            "code": error_code(root),
+            "message": "Genie ran into a problem. Please try again.",
+        }
 
     latency_ms = round((time.perf_counter() - started) * 1000)
     s = get_settings()
-    cost = (
-        metrics.input_tokens * s.llm_input_cost_per_mtok
-        + metrics.output_tokens * s.llm_output_cost_per_mtok
-    ) / 1_000_000
+    cost = cost_usd(s, rt.model_name, metrics.input_tokens, metrics.output_tokens)
     yield {
         "type": "done",
         "outcome": metrics.outcome,
+        "model": rt.model_name,
         "tool_calls": len(metrics.tool_calls),
         "latency_ms": latency_ms,
         "input_tokens": metrics.input_tokens,
