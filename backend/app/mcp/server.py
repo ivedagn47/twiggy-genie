@@ -2,7 +2,7 @@
 
 Each tool takes the user from the authenticated request (never from arguments), calls the same
 service function as the REST route, and returns typed output. A broken rule comes back as an
-error result (isError: true) whose structuredContent is {code, message, details}.
+error result (isError: true) whose text content is the JSON {code, message, details}.
 """
 
 import json
@@ -48,11 +48,12 @@ def _ok(model: BaseModel) -> CallToolResult:
 
 
 def _error(code: str, message: str, details: dict | None = None) -> CallToolResult:
+    """isError result with {code, message, details} as JSON text. No structuredContent: MCP
+    clients check structuredContent against the tool's success outputSchema even on errors
+    (MCP Inspector 2.20 / TypeScript SDK does), so an error object there would be rejected."""
     data = {"code": code, "message": message, "details": details or {}}
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(data, default=str))],
-        structured_content=json.loads(json.dumps(data, default=str)),
-        is_error=True,
+        content=[TextContent(type="text", text=json.dumps(data, default=str))], is_error=True
     )
 
 
