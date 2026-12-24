@@ -33,6 +33,12 @@ def dish_violations(user: User, dish: Dish) -> list[str]:
     return reasons
 
 
+def violation_code(user: User, dish: Dish) -> str:
+    """ALLERGEN_CONFLICT when the dish has one of the user's allergens (it wins if both apply),
+    otherwise DIET_CONFLICT. Call only for a dish with violations."""
+    return "ALLERGEN_CONFLICT" if set(dish.allergens) & set(user.allergens) else "DIET_CONFLICT"
+
+
 def matches_diet_filter(diet: Diet, dish: Dish) -> bool:
     """For the search 'diet' filter, which a caller may set independently of the profile."""
     return diet_violation(diet, dish) is None

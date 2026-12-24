@@ -36,7 +36,7 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 
 ## Commerce API
 
-**Layers.** Routers (`app/api`) handle HTTP only. Services (`app/services`) hold every rule. Repositories (`app/repositories`) run the SQLAlchemy queries. REST routes, the MCP tools and the eval script all call the same service functions, so no single path can skip a rule. A rule violation raises `DomainError(code, message, status, **details)`. REST turns it into `{"error": {"code", "message", "details"}}`.
+**Layers.** Routers (`app/api`) handle HTTP only. Services (`app/services`) hold every rule. Repositories (`app/repositories`) run the SQLAlchemy queries. REST routes, the MCP tools and the eval script all call the same service functions, so no single path can skip a rule. A rule violation raises `DomainError(code, message, status, **details)` with an `UPPER_SNAKE` code: for example `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED` or `CONFIRMATION_STALE`. REST turns it into `{"error": {"code", "message", "details"}}`. MCP turns it into an `isError` result. Non-blocking problems, such as `OVER_BUDGET` and `HIGH_VALUE_ACK_REQUIRED`, appear in the cart's and preview's `warnings` list as `{code, message}`.
 
 **Rules and where they run**
 
@@ -46,7 +46,7 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 | Closed restaurant (`is_open` flag only; `open_hours` is shown but not enforced) | `add_to_cart`, `preview_order` and `place_order` |
 | Same city only | Search is limited to the user's city. Menus elsewhere can be viewed (`deliverable: false`) but not ordered from. |
 | One open cart per user, from one restaurant | `add_to_cart` refuses a dish from another restaurant with `cart_restaurant_conflict`. The cart must be cleared first. |
-| Confirmation id | `place_order` needs a confirmation that belongs to the user, is unused and unexpired, and still matches the cart. A changed cart gives `confirmation_stale`. It is consumed with an atomic `UPDATE … WHERE used_at IS NULL`. |
+| Confirmation id | `place_order` needs a confirmation that belongs to the user, is unused and unexpired, and still matches the cart. The preview stores a SHA-256 of the cart's sorted (dish_id, quantity) pairs, and `place_order` recomputes it; a mismatch gives `CONFIRMATION_STALE`. It is consumed with an atomic `UPDATE … WHERE used_at IS NULL`. |
 | Above ₹2,000 | The preview sets `requires_high_value_ack`. `place_order` then also needs `high_value_ack=true`. |
 | Profile budget | Advisory: the cart and preview set `over_budget` and add a warning. |
 | Prices fixed | Order items copy name, price and quantity from the preview snapshot. |
@@ -69,6 +69,18 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 - `GET /api/orders`
 - `GET /api/orders/{id}`
 - `POST /api/orders/{id}/cancel`
+
+## MCP server
+
+`app/mcp/server.py` runs inside the FastAPI process. It's mounted at `/mcp` in stateless Streamable HTTP mode (`stateless_http=True`), so no MCP session state lives on the server. That lets it survive restarts and run on several instances.
+
+- **Tools:** the 8 from the brief, plus `update_cart_item` (set a quantity; 0 removes the item) and `clear_cart`. Genie needs both for "make it two" and swaps. Each tool calls exactly one service function, the same one the matching REST route calls.
+- **Identity:** `RequireUser` checks the bearer token on every request and puts the user id on the request. Tools read it with `current_user_id(ctx)`. No tool takes a `user_id` argument.
+- **Schemas:** every input is typed, and every output is a Pydantic model published as the tool's `outputSchema`. The return annotation is `Annotated[CallToolResult, Model]`. Successful results are validated against the model; error results skip that check.
+- **Errors:** a `DomainError` becomes `isError: true` with `structuredContent` `{code, message, details}`, plus the same JSON as text. Invalid filter combinations give `INVALID_ARGUMENT`. A missing required argument is caught by the SDK's own schema validation before the tool runs, so it returns `isError` with a text message only.
+- **Restaurant text:** MCP outputs use `RestaurantInfo`, which holds only structured dataset fields. Descriptions are never sent to MCP clients. The REST API still returns the cleaned description.
+- **Annotations:** tools that only read are marked `readOnlyHint`. `clear_cart` and `cancel_order` are marked `destructiveHint`.
+- **`track_order`:** without an `order_id`, it returns the user's most recent order.
 
 ## Data model
 

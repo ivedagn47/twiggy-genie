@@ -17,6 +17,7 @@ settings = get_settings()
 # Built before the lifespan runs so the session manager exists at startup.
 mcp_app = mcp.streamable_http_app(
     streamable_http_path="/mcp",
+    stateless_http=True,  # no server-side MCP sessions: survives restarts and multiple instances
     transport_security=TransportSecuritySettings(
         allowed_hosts=settings.mcp_allowed_hosts,
         # Requests without an Origin (MCP clients) pass; browser origins must be the web app's.

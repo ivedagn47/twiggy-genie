@@ -47,6 +47,15 @@ Send it as `Authorization: Bearer tg_...` to `/mcp` (for example in MCP Inspecto
 
 Regular accounts use `POST /api/auth/signup` and `POST /api/auth/login`. Both return a token and also set it as an httpOnly cookie for the web app.
 
+### Connecting an MCP client
+
+The endpoint is `http://localhost:8000/mcp` (Streamable HTTP). Every request needs the header `Authorization: Bearer <token>`.
+
+- **MCP Inspector:** run `npx @modelcontextprotocol/inspector`. Choose the Streamable HTTP transport, enter the URL, and add the header.
+- **Clients that only support stdio** (some Claude Desktop setups): bridge with `npx mcp-remote http://localhost:8000/mcp --header "Authorization: Bearer <token>"`.
+
+Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `clear_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. `place_order` only succeeds with a fresh `confirmation_id` from `preview_order` for an unchanged cart.
+
 If you deploy the API, add its host name to `MCP_ALLOWED_HOSTS`, or `/mcp` answers `421 Misdirected Request`.
 
 ## Evals

@@ -5,6 +5,8 @@ is unused, unexpired and still matches the cart. Status is derived from placed_a
 clock (no background worker); every status reached is written to order_events.
 """
 
+import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta
 
@@ -16,7 +18,7 @@ from app.db.models import Order, OrderConfirmation, OrderStatus, User
 from app.repositories import carts as cart_repo
 from app.repositories import catalog as catalog_repo
 from app.repositories import orders as repo
-from app.schemas.commerce import OrderEventOut, OrderItemOut, OrderOut, OrderPreviewOut
+from app.schemas.commerce import Notice, OrderEventOut, OrderItemOut, OrderOut, OrderPreviewOut
 from app.services import geo
 from app.services.catalog import ensure_allowed, ensure_orderable, travel_for, user_location
 from app.services.errors import DomainError, not_found
@@ -34,12 +36,18 @@ CANCELLABLE = {OrderStatus.PLACED, OrderStatus.ACCEPTED}
 # ---------- preview and place ----------
 
 
+def cart_hash(pairs: list[tuple[str, int]]) -> str:
+    """SHA-256 of the cart's sorted (dish_id, quantity) pairs. Stored on the confirmation at
+    preview; place_order recomputes it and refuses if the cart changed."""
+    return hashlib.sha256(json.dumps(sorted(pairs)).encode()).hexdigest()
+
+
 async def preview_order(session: AsyncSession, user: User) -> OrderPreviewOut:
     s = get_settings()
     cart = await cart_repo.get_cart(session, user.id)
     items = await cart_repo.items(session, user.id)
     if cart is None or cart.restaurant_id is None or not items:
-        raise DomainError("cart_empty", "the cart is empty", 409)
+        raise DomainError("CART_EMPTY", "the cart is empty", 409)
     restaurant = await catalog_repo.get_restaurant(session, cart.restaurant_id)
     assert restaurant is not None
     ensure_orderable(user, restaurant)
@@ -69,6 +77,7 @@ async def preview_order(session: AsyncSession, user: User) -> OrderPreviewOut:
         user_id=user.id,
         restaurant_id=restaurant.id,
         total=total,
+        cart_hash=cart_hash([(i.dish_id, i.quantity) for i in items]),
         expires_at=now + timedelta(seconds=s.confirmation_ttl_seconds),
         snapshot={
             "restaurant_name": restaurant.name,
@@ -80,12 +89,21 @@ async def preview_order(session: AsyncSession, user: User) -> OrderPreviewOut:
     session.add(conf)
     await session.commit()
 
-    warnings = []
+    warnings: list[Notice] = []
     if over_budget:
-        warnings.append(f"total INR {total} is above your budget of INR {user.budget}")
+        warnings.append(
+            Notice(
+                code="OVER_BUDGET",
+                message=f"total INR {total} is above your budget of INR {user.budget}",
+            )
+        )
     if high_value:
         warnings.append(
-            f"total is above INR {s.high_value_threshold}: ask the user again, then place with high_value_ack=true"
+            Notice(
+                code="HIGH_VALUE_ACK_REQUIRED",
+                message=f"total is above INR {s.high_value_threshold}: ask the user again, "
+                "then place with high_value_ack=true",
+            )
         )
     return OrderPreviewOut(
         confirmation_id=conf.id,
@@ -110,21 +128,21 @@ async def place_order(
     conf = await repo.get_confirmation(session, confirmation_id)
     if conf is None or conf.user_id != user.id:
         raise DomainError(
-            "confirmation_invalid", "unknown confirmation id; call preview_order first", 404
+            "CONFIRMATION_INVALID", "unknown confirmation id; call preview_order first", 404
         )
     if conf.used_at is not None:
-        raise DomainError("confirmation_used", "this confirmation id was already used", 409)
+        raise DomainError("CONFIRMATION_USED", "this confirmation id was already used", 409)
     if conf.expires_at <= now:
         raise DomainError(
-            "confirmation_expired", "this confirmation id has expired; preview again", 410
+            "CONFIRMATION_EXPIRED", "this confirmation id has expired; preview again", 410
         )
 
     await cart_repo.get_or_create_cart(session, user.id)  # locks the cart until commit
     snapshot_items = conf.snapshot["items"]
-    current = {(i.dish_id, i.quantity) for i in await cart_repo.items(session, user.id)}
-    if current != {(i["dish_id"], i["quantity"]) for i in snapshot_items}:
+    current = [(i.dish_id, i.quantity) for i in await cart_repo.items(session, user.id)]
+    if cart_hash(current) != conf.cart_hash:
         raise DomainError(
-            "confirmation_stale", "the cart changed after the preview; preview again", 409
+            "CONFIRMATION_STALE", "the cart changed after the preview; preview again", 409
         )
 
     restaurant = await catalog_repo.get_restaurant(session, conf.restaurant_id)
@@ -136,13 +154,13 @@ async def place_order(
 
     if conf.total > get_settings().high_value_threshold and not high_value_ack:
         raise DomainError(
-            "high_value_ack_required",
+            "HIGH_VALUE_ACK_REQUIRED",
             f"total INR {conf.total} is above INR {get_settings().high_value_threshold}: "
             "confirm with the user again and resend with high_value_ack=true",
             409,
         )
     if not await repo.consume_confirmation(session, conf.id, user.id, now):
-        raise DomainError("confirmation_used", "this confirmation id was already used", 409)
+        raise DomainError("CONFIRMATION_USED", "this confirmation id was already used", 409)
 
     delivery = conf.snapshot["delivery"]
     order = Order(
@@ -205,10 +223,18 @@ async def _order_view(session: AsyncSession, order: Order) -> OrderOut:
     )
 
 
-async def track_order(session: AsyncSession, user: User, order_id: uuid.UUID) -> OrderOut:
-    order = await repo.get_order(session, order_id, user.id)
-    if order is None:
-        raise not_found("order", order_id)
+async def track_order(
+    session: AsyncSession, user: User, order_id: uuid.UUID | None = None
+) -> OrderOut:
+    """One order's status and history; without an id, the user's most recent order."""
+    if order_id is None:
+        order = await repo.latest_order(session, user.id)
+        if order is None:
+            raise DomainError("ORDER_NOT_FOUND", "you have no orders yet", 404)
+    else:
+        order = await repo.get_order(session, order_id, user.id)
+        if order is None:
+            raise not_found("order", order_id)
     await _sync(session, order)
     await session.commit()
     return await _order_view(session, order)
@@ -230,7 +256,7 @@ async def cancel_order(session: AsyncSession, user: User, order_id: uuid.UUID) -
     if order.status not in CANCELLABLE:
         await session.commit()
         raise DomainError(
-            "order_not_cancellable",
+            "ORDER_NOT_CANCELLABLE",
             f"order is {order.status.value}; it can be cancelled only before PREPARING",
             409,
             status=order.status.value,

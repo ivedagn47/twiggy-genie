@@ -13,4 +13,6 @@ class DomainError(Exception):
 
 
 def not_found(what: str, id_: object) -> DomainError:
-    return DomainError(f"{what}_not_found", f"{what.replace('_', ' ')} {id_} not found", 404)
+    return DomainError(
+        f"{what.upper()}_NOT_FOUND", f"{what.replace('_', ' ')} {id_} not found", 404
+    )
