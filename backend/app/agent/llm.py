@@ -3,8 +3,11 @@
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
+from urllib.parse import urlparse
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage, SystemMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 
 from app.agent import prompts
@@ -41,20 +44,38 @@ class GenieLLM(Protocol):
     ) -> AsyncIterator[AIMessageChunk]: ...
 
 
-class OpenAICompatibleLLM:
-    """Any OpenAI-compatible endpoint (Gemini, OpenRouter, Groq...)."""
+GEMINI_HOST = "generativelanguage.googleapis.com"
 
-    def __init__(self, settings: Settings) -> None:
-        self.model_name = settings.llm_model
-        self.chat = ChatOpenAI(
+
+def build_chat_model(settings: Settings) -> BaseChatModel:
+    """Gemini gets its native client: Gemini 3 models return a thought signature with each tool
+    call that must be sent back on the next call, and the OpenAI-compatible client drops it.
+    Any other endpoint (OpenRouter, Groq...) uses the OpenAI-compatible client."""
+    if urlparse(settings.llm_base_url).hostname == GEMINI_HOST:
+        return ChatGoogleGenerativeAI(
             model=settings.llm_model,
-            base_url=settings.llm_base_url,
-            api_key=settings.llm_api_key,
+            google_api_key=settings.llm_api_key,
             temperature=0,
-            stream_usage=True,
             max_retries=2,
             timeout=60,
         )
+    return ChatOpenAI(
+        model=settings.llm_model,
+        base_url=settings.llm_base_url,
+        api_key=settings.llm_api_key,
+        temperature=0,
+        stream_usage=True,
+        max_retries=2,
+        timeout=60,
+    )
+
+
+class ChatModelLLM:
+    """GenieLLM over a LangChain chat model (see build_chat_model)."""
+
+    def __init__(self, settings: Settings, chat: BaseChatModel | None = None) -> None:
+        self.model_name = settings.llm_model
+        self.chat = chat or build_chat_model(settings)
 
     async def understand(self, messages, context, metrics) -> Intent:
         llm = self.chat.with_structured_output(Intent, method="function_calling", include_raw=True)

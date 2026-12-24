@@ -169,3 +169,26 @@ async def test_mcp_requires_valid_bearer_token(client):
 
 async def test_unknown_paths_still_404(client):
     assert (await client.get("/nope")).status_code == 404
+
+
+async def test_update_profile(client):
+    token = (await signup(client))["token"]
+    h = bearer(token)
+    r = await client.patch(
+        "/api/auth/me",
+        json={"diet": "jain", "allergens": ["Peanuts", "milk"], "city": "Mumbai", "budget": 800},
+        headers=h,
+    )
+    assert r.status_code == 200
+    me = r.json()
+    assert (me["diet"], me["allergens"], me["city"], me["budget"]) == (
+        "jain",
+        ["dairy", "peanut"],
+        "Mumbai",
+        800,
+    )
+    assert round(me["lat"], 2) == 19.08  # moved to the new city's centre
+    assert (
+        await client.patch("/api/auth/me", json={"city": "Atlantis"}, headers=h)
+    ).status_code == 422
+    assert (await client.patch("/api/auth/me", json={"budget": 900})).status_code == 401

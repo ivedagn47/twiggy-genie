@@ -27,6 +27,24 @@ class GenieRuntime:
     mcp_factory: McpFactory
 
 
+async def thread_view(rt: GenieRuntime, thread_id: uuid.UUID) -> dict:
+    """A thread's visible messages and what it is waiting for, read from the checkpointer."""
+    snapshot = await rt.graph.aget_state({"configurable": {"thread_id": str(thread_id)}})
+    messages = []
+    for m in (snapshot.values or {}).get("messages", []):
+        text = m.content if isinstance(m.content, str) else ""
+        if m.type == "human" and not str(m.id or "").startswith("check-"):
+            messages.append({"role": "user", "text": text})
+        elif m.type == "ai" and text and not getattr(m, "tool_calls", None):
+            messages.append({"role": "assistant", "text": text})
+    waiting = [i.value for t in snapshot.tasks for i in t.interrupts]
+    return {
+        "thread_id": str(thread_id),
+        "messages": messages,
+        "awaiting": waiting[0] if waiting else None,
+    }
+
+
 async def run_turn(
     rt: GenieRuntime,
     *,
@@ -35,6 +53,7 @@ async def run_turn(
     token: str,
     thread_id: uuid.UUID,
     message: str,
+    action: dict | None = None,
 ) -> AsyncIterator[dict]:
     """Events: text, tool_call, tool_result, cart_updated, awaiting_confirmation, error, done."""
     assert rt.llm is not None
@@ -46,7 +65,9 @@ async def run_turn(
         snapshot = await rt.graph.aget_state(config)
         waiting = any(task.interrupts for task in snapshot.tasks)
         payload = (
-            Command(resume=message) if waiting else {"messages": [HumanMessage(content=message)]}
+            Command(resume=action or message)
+            if waiting
+            else {"messages": [HumanMessage(content=message)]}
         )
         async with rt.mcp_factory(token) as session:
             ctx = GenieContext(

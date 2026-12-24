@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Built so far: setup, auth (signup, login, logout, `/me`, eval token, bearer auth on `/mcp`), the commerce API (search, menus, cart, preview and place, tracking, cancellation) the MCP server (10 tools in `backend/app/mcp/server.py`) and the Genie agent (LangGraph in `backend/app/agent/`, SSE at `POST /api/genie/chat`). Not built: the UI and evals. Genie hasn't run against a real LLM yet, because no key is set. The user works one piece at a time: implement only what is asked, and ask before making a new architecture decision.
+Built so far: setup, auth (signup, login, logout, `/me`, eval token, bearer auth on `/mcp`), the commerce API (search, menus, cart, preview and place, tracking, cancellation) the MCP server (10 tools in `backend/app/mcp/server.py`) the Genie agent (LangGraph in `backend/app/agent/`, SSE at `POST /api/genie/chat`, button actions, thread history) and the web UI (`frontend/`: chat, cart panel, tool trace, login, profile). Not built: evals. A Gemini key is set in `backend/.env`; never print it. The user works one piece at a time: implement only what is asked, and ask before making a new architecture decision.
 
 Commerce layering (details in ARCHITECTURE.md): routers in `app/api` stay thin, rules live in `app/services`, and queries live in `app/repositories`. MCP tools and evals must call the same service functions as REST, never repositories or their own copies of a rule. Services commit their own transactions and raise `DomainError` with an `UPPER_SNAKE` code for rule violations. MCP tools turn that error into an `isError` result whose text content is the JSON `{code, message, details}`. Never put `structuredContent` on an error result: TypeScript-SDK clients check it against the success `outputSchema` and reject it. Restaurant descriptions never go into MCP output. Genie: the LLM only works in `understand`, `act` and the yes/no classification. Order, cancel and cart-switch steps are fixed graph routes behind `interrupt()` pauses. Never give the LLM `place_order`, `preview_order`, `cancel_order` or `clear_cart`. Agent tests script the LLM with `tests/fake_llm.py` and reach `/mcp` in-process through `asgi_mcp_factory`. Commerce code reads time only through `app.core.clock.now()`, so tests can control it.
 
@@ -36,7 +36,10 @@ npm run dev
 npm run gen:api      # export FastAPI's OpenAPI schema, then regenerate src/lib/api/schema.d.ts
 npm run typecheck    # next typegen && tsc (route types such as LayoutProps come from typegen)
 npm run lint
+npm test             # Vitest component tests (tests/unit)
+npm run e2e          # Playwright (e2e/): starts backend + next dev, uses the real LLM
 ```
+The browser calls `/api/*` on the Next origin; `next.config.ts` rewrites it to `BACKEND_URL`. `cacheComponents` is on: a server component that reads `cookies()` must sit inside `<Suspense>`. Never render model or restaurant text as HTML: chat text goes through `react-markdown` with `skipHtml`.
 Run `gen:api` after any backend API change. It imports `app.main` directly through `backend/scripts/export_openapi.py`, so the server doesn't need to be running.
 
 [frontend/AGENTS.md](frontend/AGENTS.md) (maintained by Next.js): this Next.js version (16.x) has breaking changes from older versions. Before writing frontend code, read the relevant guide in `frontend/node_modules/next/dist/docs/`, and heed deprecation notices.
@@ -91,6 +94,7 @@ How the pieces fit:
 - The Python MCP SDK is at 2.x: `FastMCP` was renamed `MCPServer` (`from mcp.server.mcpserver import MCPServer`). To mount it in FastAPI, build `mcp.streamable_http_app(streamable_http_path="/mcp")` and mount it at `/` **after** the FastAPI routes, then run `mcp.session_manager.run()` inside FastAPI's lifespan. Mounting at `/mcp` instead makes the endpoint `/mcp/` and causes redirects. `backend/app/main.py` already does this.
 - The MCP transport rejects any Host header not listed in `MCP_ALLOWED_HOSTS` with 421. A bare `localhost`, with no port, must be listed on its own, and the deployed host must be added.
 - The MCP session manager's task group has to be entered and exited in the same task. That's why the test `client` fixture runs the app lifespan in its own asyncio task.
+- Gemini 3 models need their thought signatures sent back during tool loops. `build_chat_model` in `app/agent/llm.py` uses `ChatGoogleGenerativeAI` for Gemini's host, and `act` keeps the whole AI message. Rebuilding it from text and tool_calls brings back the 400.
 - Neon needs SSL. The project uses SQLAlchemy async with psycopg 3: `postgresql+psycopg://…?sslmode=require` (asyncpg would reject `sslmode`). The engine sets `pool_pre_ping`, because Neon drops idle connections.
 
 ## Evals (M6)

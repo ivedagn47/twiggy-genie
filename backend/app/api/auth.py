@@ -2,8 +2,9 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from app.api.deps import CurrentUser, SessionDep, token_from_request
 from app.core.config import get_settings
-from app.schemas.auth import AuthOut, LoginIn, SignupIn, UserOut
+from app.schemas.auth import AuthOut, LoginIn, ProfileUpdateIn, SignupIn, UserOut
 from app.services.users import (
+    CITY_CENTRES,
     EmailTakenError,
     authenticate_password,
     create_user,
@@ -78,4 +79,22 @@ async def logout(request: Request, response: Response, session: SessionDep) -> N
 
 @router.get("/me")
 async def me(user: CurrentUser) -> UserOut:
+    return UserOut.model_validate(user)
+
+
+@router.patch("/me")
+async def update_me(body: ProfileUpdateIn, user: CurrentUser, session: SessionDep) -> UserOut:
+    """Update the profile; only fields sent change. A new city without coordinates moves the
+    delivery location to that city's centre. Diet and allergen changes apply to the next cart
+    action and preview."""
+    changes = {
+        k: v
+        for k, v in body.model_dump(exclude_unset=True).items()
+        if v is not None or k in ("name", "address", "budget")
+    }
+    for field, value in changes.items():
+        setattr(user, field, value)
+    if "city" in changes and not {"lat", "lng"} & changes.keys():
+        user.lat, user.lng = CITY_CENTRES[user.city]
+    await session.commit()
     return UserOut.model_validate(user)

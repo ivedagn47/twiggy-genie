@@ -72,7 +72,13 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Me
+         * @description Update the profile; only fields sent change. A new city without coordinates moves the
+         *     delivery location to that city's centre. Diet and allergen changes apply to the next cart
+         *     action and preview.
+         */
+        patch: operations["update_me_api_auth_me_patch"];
         trace?: never;
     };
     "/api/eval/token": {
@@ -262,15 +268,36 @@ export interface paths {
         put?: never;
         /**
          * Chat
-         * @description Send a message to Genie and stream the reply as Server-Sent Events.
+         * @description Send a message (or a confirm/decline button action) and stream the reply as SSE.
          *
          *     Events: `thread` {thread_id}, `text` {delta}, `tool_call` {id, name, args},
          *     `tool_result` {id, name, ok, code, result}, `cart_updated` {cart},
          *     `awaiting_confirmation` {kind, ...}, `error` {message}, `done` {outcome, tool_calls,
-         *     latency_ms, input_tokens, output_tokens}. If Genie is waiting for a yes, the next message
-         *     on the same thread is the answer.
+         *     latency_ms, input_tokens, output_tokens}. While Genie waits for a yes, the next message or
+         *     action on the same thread answers it. An action skips the LLM; for an order it must carry
+         *     the paused preview's confirmation_id.
          */
         post: operations["chat_api_genie_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/genie/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread
+         * @description A conversation's messages and pending confirmation, so a reload can restore the chat.
+         */
+        get: operations["get_thread_api_genie_threads__thread_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -344,13 +371,33 @@ export interface components {
         };
         /** ChatIn */
         ChatIn: {
-            /** Message */
+            /**
+             * Message
+             * @default
+             */
             message: string;
+            action?: components["schemas"]["ConfirmAction"] | null;
             /**
              * Thread Id
              * @description Omit to start a new conversation
              */
             thread_id?: string | null;
+        };
+        /**
+         * ConfirmAction
+         * @description A button click answering Genie's pending question, instead of typed text.
+         */
+        ConfirmAction: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "confirm" | "decline";
+            /**
+             * Confirmation Id
+             * @description Required for an order confirmation
+             */
+            confirmation_id?: string | null;
         };
         /**
          * Diet
@@ -548,6 +595,27 @@ export interface components {
              */
             high_value_ack: boolean;
         };
+        /**
+         * ProfileUpdateIn
+         * @description Only the fields sent are changed.
+         */
+        ProfileUpdateIn: {
+            /** Name */
+            name?: string | null;
+            /** Address */
+            address?: string | null;
+            /** City */
+            city?: string | null;
+            /** Lat */
+            lat?: number | null;
+            /** Lng */
+            lng?: number | null;
+            diet?: components["schemas"]["Diet"] | null;
+            /** Allergens */
+            allergens?: string[] | null;
+            /** Budget */
+            budget?: number | null;
+        };
         /** RestaurantMatch */
         RestaurantMatch: {
             /** Id */
@@ -669,6 +737,25 @@ export interface components {
             lat?: number | null;
             /** Lng */
             lng?: number | null;
+        };
+        /** ThreadOut */
+        ThreadOut: {
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * Messages
+             * @description [{role: user|assistant, text}]
+             */
+            messages: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Awaiting
+             * @description The pending confirmation, if Genie is waiting
+             */
+            awaiting: {
+                [key: string]: unknown;
+            } | null;
         };
         /** UserOut */
         UserOut: {
@@ -822,6 +909,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
+    update_me_api_auth_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1248,6 +1368,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thread_api_genie_threads__thread_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
                 };
             };
             /** @description Validation Error */

@@ -279,7 +279,13 @@ async def act(state: GenieState, runtime: Rt) -> dict:
             if text := _chunk_text(chunk):
                 writer({"type": "text", "delta": text})
             full = chunk if full is None else full + chunk
-        ai = AIMessage(content=_chunk_text(full), tool_calls=full.tool_calls if full else [])
+        # Keep the provider's extra data (Gemini's thought signatures): the next call in this
+        # tool loop must send it back, or Gemini rejects the request.
+        ai = AIMessage(
+            content=full.content if full else "",
+            additional_kwargs=full.additional_kwargs if full else {},
+            tool_calls=full.tool_calls if full else [],
+        )
         new.append(ai)
         if not ai.tool_calls:
             break
@@ -432,6 +438,15 @@ async def _decide(state: GenieState, runtime: Rt, payload: dict) -> tuple[str, H
     because LangGraph re-runs the node from the top when it resumes."""
     reply = interrupt(payload)
     ctx = runtime.context
+    if isinstance(reply, dict):
+        # A button click: an explicit action, no LLM involved. For an order it must carry the
+        # confirmation id of the preview being answered; an older button is treated as a no.
+        expected = state["pending"].get("confirmation_id")
+        if expected and reply.get("confirmation_id") != expected:
+            _say("That button belonged to an older preview, so nothing was changed. ")
+            return "no", HumanMessage(content="(clicked a button from an older preview)")
+        yes = reply.get("action") == "confirm"
+        return ("yes" if yes else "no"), HumanMessage(content="Yes, confirm." if yes else "No.")
     decision = await ctx.llm.classify_reply(state["pending"]["question"], str(reply), ctx.metrics)
     return decision, HumanMessage(content=str(reply))
 

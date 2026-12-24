@@ -10,7 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.engine import make_url
 
 from app.agent.graph import build_graph
-from app.agent.llm import OpenAICompatibleLLM
+from app.agent.llm import ChatModelLLM
 from app.agent.runner import GenieRuntime
 from app.agent.tools import http_mcp_factory
 from app.api import auth, cart, eval, genie, orders, restaurants
@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
     configured = settings.llm_api_key and settings.llm_model
     app.state.genie = GenieRuntime(
         graph=build_graph().compile(checkpointer=checkpointer),
-        llm=OpenAICompatibleLLM(settings) if configured else None,
+        llm=ChatModelLLM(settings) if configured else None,
         mcp_factory=http_mcp_factory(settings.genie_mcp_url),
     )
     async with mcp.session_manager.run():

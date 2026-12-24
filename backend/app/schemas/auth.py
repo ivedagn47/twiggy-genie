@@ -104,6 +104,24 @@ class SignupIn(ProfileIn):
     lng: float | None = Field(default=None, ge=-180, le=180)
 
 
+class ProfileUpdateIn(BaseModel):
+    """Only the fields sent are changed."""
+
+    name: str | None = Field(default=None, max_length=200)
+    address: str | None = Field(default=None, max_length=500)
+    city: City | None = None
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lng: float | None = Field(default=None, ge=-180, le=180)
+    diet: DietIn | None = None
+    allergens: list[str] | None = Field(default=None, max_length=20)
+    budget: int | None = Field(default=None, ge=0, le=100_000)
+
+    @field_validator("allergens")
+    @classmethod
+    def _allergens(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else normalise_allergens(v)
+
+
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(max_length=128)
