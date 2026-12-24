@@ -1,0 +1,102 @@
+"""Runs one user turn through the graph and yields stream events. Also logs the run."""
+
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+from langchain_core.messages import HumanMessage
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+
+from app.agent.graph import GenieContext
+from app.agent.llm import GenieLLM, RunMetrics
+from app.agent.tools import McpFactory, McpToolbox
+from app.core.config import get_settings
+from app.db.models import GenieRun
+from app.db.session import SessionLocal
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class GenieRuntime:
+    graph: CompiledStateGraph
+    llm: GenieLLM | None  # None until LLM_API_KEY and LLM_MODEL are set
+    mcp_factory: McpFactory
+
+
+async def run_turn(
+    rt: GenieRuntime,
+    *,
+    user_id: uuid.UUID,
+    profile: dict,
+    token: str,
+    thread_id: uuid.UUID,
+    message: str,
+) -> AsyncIterator[dict]:
+    """Events: text, tool_call, tool_result, cart_updated, awaiting_confirmation, error, done."""
+    assert rt.llm is not None
+    metrics = RunMetrics()
+    started = time.perf_counter()
+    error: str | None = None
+    config = {"configurable": {"thread_id": str(thread_id)}}
+    try:
+        snapshot = await rt.graph.aget_state(config)
+        waiting = any(task.interrupts for task in snapshot.tasks)
+        payload = (
+            Command(resume=message) if waiting else {"messages": [HumanMessage(content=message)]}
+        )
+        async with rt.mcp_factory(token) as session:
+            ctx = GenieContext(
+                llm=rt.llm, tools=McpToolbox(session, metrics), metrics=metrics, profile=profile
+            )
+            async for mode, chunk in rt.graph.astream(
+                payload, config, context=ctx, stream_mode=["custom", "updates"]
+            ):
+                if mode == "custom":
+                    yield chunk
+                elif "__interrupt__" in chunk:
+                    yield {"type": "awaiting_confirmation", **chunk["__interrupt__"][0].value}
+    except Exception as e:  # noqa: BLE001 - the stream must end with an event, not a broken connection
+        log.exception("genie turn failed")
+        root = e
+        while isinstance(root, BaseExceptionGroup) and root.exceptions:  # task groups wrap errors
+            root = root.exceptions[0]
+        error = f"{type(root).__name__}: {root}"[:2000]
+        metrics.outcome = "error"
+        yield {"type": "error", "message": "Genie ran into a problem. Please try again."}
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    s = get_settings()
+    cost = (
+        metrics.input_tokens * s.llm_input_cost_per_mtok
+        + metrics.output_tokens * s.llm_output_cost_per_mtok
+    ) / 1_000_000
+    yield {
+        "type": "done",
+        "outcome": metrics.outcome,
+        "tool_calls": len(metrics.tool_calls),
+        "latency_ms": latency_ms,
+        "input_tokens": metrics.input_tokens,
+        "output_tokens": metrics.output_tokens,
+    }
+    async with SessionLocal() as db:
+        db.add(
+            GenieRun(
+                thread_id=thread_id,
+                user_id=user_id,
+                message=message,
+                outcome=metrics.outcome,
+                model=rt.llm.model_name,
+                tool_calls=metrics.tool_calls,
+                llm_calls=metrics.llm_calls,
+                input_tokens=metrics.input_tokens,
+                output_tokens=metrics.output_tokens,
+                cost_usd=cost,
+                latency_ms=latency_ms,
+                error=error,
+            )
+        )
+        await db.commit()

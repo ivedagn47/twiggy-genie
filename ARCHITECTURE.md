@@ -82,6 +82,54 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 - **Annotations:** tools that only read are marked `readOnlyHint`. `clear_cart` and `cancel_order` are marked `destructiveHint`.
 - **`track_order`:** without an `order_id`, it returns the user's most recent order.
 
+## Genie agent
+
+`backend/app/agent/` holds a LangGraph graph. It runs in the backend process and reaches the tools as an **MCP client of this server's own `/mcp`**, using the user's bearer token. Genie therefore uses the same tools, auth and guardrails as Claude Desktop or any other MCP client.
+
+**Where the LLM runs.** In three places only:
+- `understand`, which turns the message into an `Intent`: what kind of request it is, the dish, and any limits.
+- `act`, which searches and edits the cart with `search_restaurants`, `get_menu`, `view_cart`, `add_to_cart` and `update_cart_item`.
+- inside the pause nodes, where it classifies the user's reply as yes, no or change.
+
+Everything else is a fixed route in code:
+
+```
+understand ─┬─ clarify (one question) ─ fallback ("I can search, edit your cart, place or track an order")
+            ├─ track / show_cart / cancel_prepare → await_cancel (pause) → cancel_order
+            ├─ checkout ─┐
+            └─ act ──────┴→ check_constraints → preview_order → await_confirm (pause) → place_order
+                  └→ switch_prepare → await_switch (pause) → clear_cart + add_to_cart     └→ await_high_value (pause, > INR 2,000)
+```
+
+**Ordering safeguards**
+- `place_order` is reachable only from the pause nodes, so ordering without a yes is impossible by construction. The confirmation check inside `place_order` is the safety net behind this.
+- The LLM is never offered `preview_order`, `place_order`, `cancel_order` or `clear_cart`. If it asks for one anyway, it gets `TOOL_NOT_ALLOWED`.
+
+**When Genie asks instead of acting.** These are rules in `_route`. Genie asks one question when:
+- the request has nothing specific in it ("something nice");
+- an edit refers to an empty cart ("make it two");
+- a named dish matches several different dishes, ignoring size and variant suffixes.
+
+It asks at most once per request. After the user answers, it acts on its best guess.
+
+**Request limits in code.** Limits stated in the message ("under 300", "in 30 minutes", "no dairy", "I'm vegetarian") are stored in the graph state.
+- They are added to every `search_restaurants` call, whatever the LLM passes.
+- `check_constraints` checks the cart against them before any preview.
+- A cart that breaks a limit gets one fix attempt. If it still breaks, Genie explains instead of previewing.
+
+**State and streaming**
+- **Thread state:** saved per thread in Postgres by LangGraph's `AsyncPostgresSaver`, which creates its own `checkpoint*` tables at startup. The `genie_threads` table maps each thread to its user.
+- **Endpoint:** `POST /api/genie/chat` streams SSE events: `thread`, `text` (token by token from `act`, whole messages from fixed nodes), `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation`, `error` and `done`.
+- **Pauses:** use LangGraph `interrupt()`. While a thread is paused, the next message on that thread is the answer.
+
+**Run log.** Each turn writes a `genie_runs` row with:
+- the outcome (`clarify`, `preview`, `placed`, `fallback`, `constraints_unmet`, …)
+- the tool calls, each with its args, ok/code and milliseconds
+- the number of LLM calls and the input and output tokens
+- the cost (from `LLM_*_COST_PER_MTOK`), latency and any error
+
+**LLM.** Any OpenAI-compatible endpoint with tool calling (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`). The default is Gemini's OpenAI-compatible endpoint. Structured outputs use function calling. Tests swap in a scripted fake (`tests/fake_llm.py`) through the `GenieLLM` interface.
+
 ## Data model
 
-Defined in `backend/app/db/models.py`, migrated with Alembic: `users`, `auth_tokens`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_confirmations`, `orders`, `order_events`. Restaurant and dish ids keep the dataset values (R001, D0001).
+Defined in `backend/app/db/models.py`, migrated with Alembic: `users`, `auth_tokens`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_confirmations`, `orders`, `order_events`, `genie_threads`, `genie_runs` (plus LangGraph's checkpoint tables). Restaurant and dish ids keep the dataset values (R001, D0001).

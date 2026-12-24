@@ -89,6 +89,26 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `cle
 
 If you deploy the API, add its host name to `MCP_ALLOWED_HOSTS`, or `/mcp` answers `421 Misdirected Request`.
 
+## Genie (chat agent)
+
+Genie needs an LLM with tool calling through an OpenAI-compatible endpoint. Only free models are used.
+
+1. Get a free Gemini API key from Google AI Studio.
+2. In `backend/.env`, set `LLM_API_KEY` to the key and `LLM_MODEL` to a Gemini model id. `LLM_BASE_URL` already points at Gemini's OpenAI-compatible endpoint.
+3. Restart the backend.
+
+Without a key, `POST /api/genie/chat` answers `503`.
+
+```bash
+curl -N -X POST http://localhost:8000/api/genie/chat \
+  -H "Authorization: Bearer $TWIGGY_TOKEN" -H 'content-type: application/json' \
+  -d '{"message": "something spicy under 300 that arrives in 30 minutes"}'
+```
+
+The reply is a stream of Server-Sent Events: `text`, `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation` and `done`. To continue the conversation, send the `thread_id` from the first `thread` event. When Genie shows a preview and asks "Shall I place this order?", reply on the same thread.
+
+Genie hasn't been run against a real model yet; its tests use a scripted fake LLM. Model choice is still open: run Gemini, then compare free OpenRouter models, and record here which one is used and why.
+
 ## Evals
 
 To be documented: results of running the sample intents end to end.

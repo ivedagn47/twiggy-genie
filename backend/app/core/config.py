@@ -33,9 +33,16 @@ class Settings(BaseSettings):
     pickup_buffer_minutes: int = 5
     enable_eval_token: bool = True
 
-    llm_base_url: str = "https://openrouter.ai/api/v1"
+    # Genie's LLM: any OpenAI-compatible endpoint with tool calling (default: Gemini's).
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: str = ""
     llm_model: str = ""
+    # USD per million tokens, for the run log's cost column. 0 for free models.
+    llm_input_cost_per_mtok: float = 0.0
+    llm_output_cost_per_mtok: float = 0.0
+    # The MCP endpoint Genie calls as a client (this same server).
+    genie_mcp_url: str = "http://127.0.0.1:8000/mcp"
+    genie_max_tool_rounds: int = 8
 
     dataset_dir: Path = REPO_DIR / "data" / "twiggy_genie_v1"
 
