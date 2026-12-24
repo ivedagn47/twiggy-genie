@@ -49,8 +49,11 @@ def ok(result: dict) -> dict:
 
 
 def err(result: dict) -> dict:
+    """Errors carry {code, message, details} as JSON text and no structuredContent, which
+    clients would validate against the success outputSchema."""
     assert result.get("isError") is True, result
-    return result["structuredContent"]
+    assert "structuredContent" not in result, result
+    return json.loads(result["content"][0]["text"])
 
 
 async def test_tools_listed_with_typed_schemas(client):

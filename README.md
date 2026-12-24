@@ -49,10 +49,41 @@ Regular accounts use `POST /api/auth/signup` and `POST /api/auth/login`. Both re
 
 ### Connecting an MCP client
 
-The endpoint is `http://localhost:8000/mcp` (Streamable HTTP). Every request needs the header `Authorization: Bearer <token>`.
+The endpoint is `http://localhost:8000/mcp` (Streamable HTTP). Every request needs the header `Authorization: Bearer <token>`. Use a test token from `/api/eval/token`, keep it in an environment variable, and never put a real token in a file you commit or share.
 
-- **MCP Inspector:** run `npx @modelcontextprotocol/inspector`. Choose the Streamable HTTP transport, enter the URL, and add the header.
-- **Clients that only support stdio** (some Claude Desktop setups): bridge with `npx mcp-remote http://localhost:8000/mcp --header "Authorization: Bearer <token>"`.
+Package versions below are pinned, because `npx` otherwise downloads the newest release each time it runs. Both setups were tested on 2026-12-24: list the tools, call `get_menu`, and refuse a peanut dish for a peanut-allergic profile with `ALLERGEN_CONFLICT`. The direct setup also placed an order and got `CONFIRMATION_USED` when it reused the same confirmation id.
+
+**Direct connection (preferred).** Any client that accepts a remote URL and a header connects straight to the endpoint, with no bridge. Tested with MCP Inspector 2.20.0:
+
+```bash
+export TWIGGY_TOKEN=$(curl -s -X POST http://localhost:8000/api/eval/token \
+  -H 'content-type: application/json' -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+
+npx -y @modelcontextprotocol/inspector@2.20.0 --cli http://localhost:8000/mcp \
+  --transport http --header "Authorization: Bearer $TWIGGY_TOKEN" --method tools/list
+```
+
+For the web UI, run `npx -y @modelcontextprotocol/inspector@2.20.0`, choose Streamable HTTP, enter the URL and add the header. The CLI exits with code 5 when a tool returns `isError`; that is expected for refusals.
+
+**Bridge, only for clients that can't use a remote URL.** `mcp-remote@0.19.1` turns the endpoint into a local stdio server. Tested by launching it from the MCP Python SDK's stdio client. The token goes in through an environment variable that mcp-remote substitutes itself, so the config holds no secret:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote@0.19.1", "http://localhost:8000/mcp",
+               "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer <test token>" }
+    }
+  }
+}
+```
+
+Write `Authorization:${AUTH_HEADER}` with no space after the colon. The mcp-remote README recommends this because Cursor, Codex CLI and Claude Desktop on Windows don't escape spaces inside `args`. If the header doesn't arrive, mcp-remote falls back to OAuth sign-in, which this server doesn't offer. The failure then reads `Dynamic Client Registration rejected (HTTP 404)`. I haven't tested this config file inside Claude Desktop or Cursor themselves.
+
+Tool errors come back as `isError: true` with `{code, message, details}` as JSON in the text content. They carry no `structuredContent`, because clients check that against the tool's success `outputSchema`.
 
 Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `update_cart_item`, `clear_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. `place_order` only succeeds with a fresh `confirmation_id` from `preview_order` for an unchanged cart.
 
