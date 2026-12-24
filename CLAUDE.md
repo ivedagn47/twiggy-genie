@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Built so far: setup, auth (signup, login, logout, `/me`, eval token, bearer auth on `/mcp`) and the commerce API (search, menus, cart, preview and place, tracking, cancellation). Not built: the MCP tools, agent, SSE, UI and evals. The user works one piece at a time: implement only what is asked, and ask before making a new architecture decision.
+Built so far: setup, auth (signup, login, logout, `/me`, eval token, bearer auth on `/mcp`), the commerce API (search, menus, cart, preview and place, tracking, cancellation) and the MCP server (10 tools in `backend/app/mcp/server.py`). Not built: the agent, SSE, UI and evals. The user works one piece at a time: implement only what is asked, and ask before making a new architecture decision.
 
-Commerce layering (details in ARCHITECTURE.md): routers in `app/api` stay thin, rules live in `app/services`, and queries live in `app/repositories`. MCP tools and evals must call the same service functions as REST, never repositories or their own copies of a rule. Services commit their own transactions and raise `DomainError` for rule violations. Commerce code reads time only through `app.core.clock.now()`, so tests can control it.
+Commerce layering (details in ARCHITECTURE.md): routers in `app/api` stay thin, rules live in `app/services`, and queries live in `app/repositories`. MCP tools and evals must call the same service functions as REST, never repositories or their own copies of a rule. Services commit their own transactions and raise `DomainError` with an `UPPER_SNAKE` code for rule violations. MCP tools turn that error into an `isError` result with `structuredContent` `{code, message, details}`. Restaurant descriptions never go into MCP output. Commerce code reads time only through `app.core.clock.now()`, so tests can control it.
 
 Auth, in short (details in ARCHITECTURE.md): every entry point authenticates through `authenticate_request` in `backend/app/api/deps.py`. REST routes take `CurrentUser`. MCP tools must get the user from `current_user_id(ctx)` in `backend/app/mcp/auth.py`, never from tool arguments. Tests use a separate `<db>_test` database, which `backend/tests/conftest.py` creates; Postgres must be running.
 

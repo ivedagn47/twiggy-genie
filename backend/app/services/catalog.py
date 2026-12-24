@@ -15,7 +15,7 @@ from app.schemas.commerce import (
 )
 from app.services import geo
 from app.services.errors import DomainError, not_found
-from app.services.policy import dish_violations, matches_diet_filter
+from app.services.policy import dish_violations, matches_diet_filter, violation_code
 from app.services.text_safety import clean_description
 from app.services.users import CITY_CENTRES
 
@@ -25,7 +25,7 @@ def user_location(user: User) -> tuple[float, float]:
         return user.lat, user.lng
     if user.city in CITY_CENTRES:
         return CITY_CENTRES[user.city]
-    raise DomainError("profile_incomplete", "set a city or delivery location first", 422)
+    raise DomainError("PROFILE_INCOMPLETE", "set a city or delivery location first", 422)
 
 
 def travel_for(user: User, restaurant: Restaurant) -> tuple[float, int]:
@@ -88,7 +88,7 @@ _RESTAURANT_ORDER = {
 async def search(session: AsyncSession, user: User, f: SearchFilters) -> SearchResults:
     """Restaurants in the user's city with at least one dish passing every filter."""
     if not user.city:
-        raise DomainError("profile_incomplete", "set a city first", 422)
+        raise DomainError("PROFILE_INCOMPLETE", "set a city first", 422)
     rows = await repo.search_dishes(session, user.city, f)
 
     by_restaurant: dict[str, tuple[Restaurant, list[Dish]]] = {}
@@ -136,14 +136,14 @@ def ensure_orderable(user: User, restaurant: Restaurant) -> None:
     """Closed or out-of-city restaurants can't take orders. Checked on add, preview and place."""
     if restaurant.city != user.city:
         raise DomainError(
-            "out_of_delivery_area",
+            "OUT_OF_DELIVERY_AREA",
             f"{restaurant.name} is in {restaurant.city}; you can order only in {user.city}",
             422,
             restaurant_id=restaurant.id,
         )
     if not restaurant.is_open:
         raise DomainError(
-            "restaurant_closed",
+            "RESTAURANT_CLOSED",
             f"{restaurant.name} is closed and can't take orders",
             409,
             restaurant_id=restaurant.id,
@@ -151,10 +151,12 @@ def ensure_orderable(user: User, restaurant: Restaurant) -> None:
 
 
 def ensure_allowed(user: User, dish: Dish) -> None:
+    """Refuse a dish that breaks the user's diet (DIET_CONFLICT) or contains one of their
+    allergens (ALLERGEN_CONFLICT)."""
     reasons = dish_violations(user, dish)
     if reasons:
         raise DomainError(
-            "dish_not_allowed",
+            violation_code(user, dish),
             f"{dish.name} can't be ordered: {'; '.join(reasons)}",
             422,
             dish_id=dish.id,

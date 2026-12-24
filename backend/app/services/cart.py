@@ -6,11 +6,11 @@ from app.core.config import get_settings
 from app.db.models import CartItem, User
 from app.repositories import carts as repo
 from app.repositories import catalog as catalog_repo
-from app.schemas.commerce import CartItemOut, CartOut
+from app.schemas.commerce import CartItemOut, CartOut, Notice
 from app.services import geo
 from app.services.catalog import ensure_allowed, ensure_orderable, restaurant_view
 from app.services.errors import DomainError, not_found
-from app.services.policy import dish_violations
+from app.services.policy import dish_violations, violation_code
 
 MAX_QUANTITY = 20
 
@@ -38,12 +38,17 @@ async def view_cart(session: AsyncSession, user: User) -> CartOut:
     dishes = await catalog_repo.get_dishes(session, [i.dish_id for i in items])
 
     lines: list[CartItemOut] = []
-    warnings: list[str] = []
+    warnings: list[Notice] = []
     for item in items:
         dish = dishes[item.dish_id]
         reasons = dish_violations(user, dish)
         if reasons:
-            warnings.append(f"{dish.name} can't be ordered: {'; '.join(reasons)}")
+            warnings.append(
+                Notice(
+                    code=violation_code(user, dish),
+                    message=f"{dish.name} can't be ordered: {'; '.join(reasons)}",
+                )
+            )
         lines.append(
             CartItemOut(
                 dish_id=dish.id,
@@ -59,14 +64,30 @@ async def view_cart(session: AsyncSession, user: User) -> CartOut:
     over_budget = budget is not None and subtotal > budget
     high_value = subtotal > get_settings().high_value_threshold
     if not restaurant.is_open:
-        warnings.append(f"{restaurant.name} is closed and can't take orders")
+        warnings.append(
+            Notice(
+                code="RESTAURANT_CLOSED",
+                message=f"{restaurant.name} is closed and can't take orders",
+            )
+        )
     if not view.deliverable:
-        warnings.append(f"{restaurant.name} is outside your city")
+        warnings.append(
+            Notice(code="OUT_OF_DELIVERY_AREA", message=f"{restaurant.name} is outside your city")
+        )
     if over_budget:
-        warnings.append(f"subtotal INR {subtotal} is above your budget of INR {budget}")
+        warnings.append(
+            Notice(
+                code="OVER_BUDGET",
+                message=f"subtotal INR {subtotal} is above your budget of INR {budget}",
+            )
+        )
     if high_value:
         warnings.append(
-            f"subtotal is above INR {get_settings().high_value_threshold}: needs a second confirmation"
+            Notice(
+                code="HIGH_VALUE_ACK_REQUIRED",
+                message=f"subtotal is above INR {get_settings().high_value_threshold}: "
+                "needs a second confirmation",
+            )
         )
 
     return CartOut(
@@ -100,7 +121,7 @@ async def add_to_cart(
     if existing and cart.restaurant_id not in (None, dish.restaurant_id):
         current = await catalog_repo.get_restaurant(session, cart.restaurant_id)
         raise DomainError(
-            "cart_restaurant_conflict",
+            "CART_RESTAURANT_CONFLICT",
             f"your cart has items from {current.name if current else cart.restaurant_id}; "
             "clear the cart before adding from another restaurant",
             409,
@@ -111,7 +132,7 @@ async def add_to_cart(
     item = await repo.get_item(session, user.id, dish_id)
     new_quantity = quantity + (item.quantity if item else 0)
     if new_quantity > MAX_QUANTITY:
-        raise DomainError("quantity_limit", f"at most {MAX_QUANTITY} of one dish", 422)
+        raise DomainError("QUANTITY_LIMIT", f"at most {MAX_QUANTITY} of one dish", 422)
     if item:
         item.quantity = new_quantity
     else:

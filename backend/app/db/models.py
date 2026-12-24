@@ -141,6 +141,7 @@ class OrderConfirmation(Base):
     )
     restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
     snapshot: Mapped[dict] = mapped_column(JSONB)
+    cart_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 of sorted (dish_id, quantity)
     total: Mapped[int] = mapped_column(Integer)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

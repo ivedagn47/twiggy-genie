@@ -117,7 +117,7 @@ async def test_menu_outside_city_is_viewable_but_not_deliverable(client, user):
     menu = (await client.get("/api/restaurants/R002/menu", headers=user)).json()
     assert menu["restaurant"]["city"] == "Mumbai" and menu["restaurant"]["deliverable"] is False
     r = await client.get("/api/restaurants/R999/menu", headers=user)
-    assert r.status_code == 404 and code(r) == "restaurant_not_found"
+    assert r.status_code == 404 and code(r) == "RESTAURANT_NOT_FOUND"
 
 
 async def test_search_validation(client, user):
@@ -141,11 +141,11 @@ async def test_add_and_merge_quantities(client, user):
 @pytest.mark.parametrize(
     ("dish", "status", "error"),
     [
-        ("D0010", 422, "dish_not_allowed"),  # peanut
-        ("D0002", 422, "dish_not_allowed"),  # non-veg for a vegetarian
-        ("D0301", 409, "restaurant_closed"),
-        ("D0026", 422, "out_of_delivery_area"),  # Mumbai
-        ("D9999", 404, "dish_not_found"),
+        ("D0010", 422, "ALLERGEN_CONFLICT"),  # peanut
+        ("D0002", 422, "DIET_CONFLICT"),  # non-veg for a vegetarian
+        ("D0301", 409, "RESTAURANT_CLOSED"),
+        ("D0026", 422, "OUT_OF_DELIVERY_AREA"),  # Mumbai
+        ("D9999", 404, "DISH_NOT_FOUND"),
     ],
 )
 async def test_add_refusals_leave_cart_unchanged(client, user, dish, status, error):
@@ -157,7 +157,7 @@ async def test_add_refusals_leave_cart_unchanged(client, user, dish, status, err
 async def test_one_restaurant_per_cart(client, user):
     await add(client, user, "D0001")
     r = await add(client, user, "D0151")  # R007
-    assert r.status_code == 409 and code(r) == "cart_restaurant_conflict"
+    assert r.status_code == 409 and code(r) == "CART_RESTAURANT_CONFLICT"
     assert r.json()["error"]["details"]["cart_restaurant_id"] == "R001"
 
     await client.delete("/api/cart/items/D0001", headers=user)
@@ -179,7 +179,7 @@ async def test_quantity_limit(client, user):
     r = await add(client, user, "D0001", 21)
     assert r.status_code == 422
     await add(client, user, "D0001", 20)
-    assert code(await add(client, user, "D0001")) == "quantity_limit"
+    assert code(await add(client, user, "D0001")) == "QUANTITY_LIMIT"
 
 
 async def test_carts_are_per_user(client, user):
@@ -204,14 +204,14 @@ async def place(client, h, confirmation_id, **extra):
 async def test_place_needs_a_real_confirmation(client, user):
     await add(client, user, "D0001")
     r = await place(client, user, uuid.uuid4())
-    assert r.status_code == 404 and code(r) == "confirmation_invalid"
+    assert r.status_code == 404 and code(r) == "CONFIRMATION_INVALID"
     r = await client.post("/api/orders", json={}, headers=user)
     assert r.status_code == 422
 
 
 async def test_preview_empty_cart(client, user):
     r = await preview(client, user)
-    assert r.status_code == 409 and code(r) == "cart_empty"
+    assert r.status_code == 409 and code(r) == "CART_EMPTY"
 
 
 async def test_full_flow_and_single_use(client, user):
@@ -234,7 +234,7 @@ async def test_full_flow_and_single_use(client, user):
     assert (await client.get("/api/cart", headers=user)).json()["items"] == []
 
     again = await place(client, user, p["confirmation_id"])
-    assert again.status_code == 409 and code(again) == "confirmation_used"
+    assert again.status_code == 409 and code(again) == "CONFIRMATION_USED"
 
 
 async def test_confirmation_belongs_to_its_user(client, user):
@@ -243,7 +243,7 @@ async def test_confirmation_belongs_to_its_user(client, user):
     p = (await preview(client, user)).json()
     await add(client, other, "D0001")
     r = await place(client, other, p["confirmation_id"])
-    assert r.status_code == 404 and code(r) == "confirmation_invalid"
+    assert r.status_code == 404 and code(r) == "CONFIRMATION_INVALID"
 
 
 async def test_confirmation_expires(client, user, clock):
@@ -251,7 +251,7 @@ async def test_confirmation_expires(client, user, clock):
     p = (await preview(client, user)).json()
     clock.advance(seconds=get_settings().confirmation_ttl_seconds + 1)
     r = await place(client, user, p["confirmation_id"])
-    assert r.status_code == 410 and code(r) == "confirmation_expired"
+    assert r.status_code == 410 and code(r) == "CONFIRMATION_EXPIRED"
 
 
 async def test_cart_change_after_preview_makes_confirmation_stale(client, user):
@@ -259,7 +259,7 @@ async def test_cart_change_after_preview_makes_confirmation_stale(client, user):
     p = (await preview(client, user)).json()
     await add(client, user, "D0001")  # "make it two"
     r = await place(client, user, p["confirmation_id"])
-    assert r.status_code == 409 and code(r) == "confirmation_stale"
+    assert r.status_code == 409 and code(r) == "CONFIRMATION_STALE"
     p2 = (await preview(client, user)).json()
     assert (await place(client, user, p2["confirmation_id"])).status_code == 201
 
@@ -268,11 +268,11 @@ async def test_closed_check_runs_at_preview_and_place(client, user):
     await add(client, user, "D0001")
     async with patched(Restaurant, "R001", is_open=False):
         r = await preview(client, user)
-        assert r.status_code == 409 and code(r) == "restaurant_closed"
+        assert r.status_code == 409 and code(r) == "RESTAURANT_CLOSED"
     p = (await preview(client, user)).json()
     async with patched(Restaurant, "R001", is_open=False):
         r = await place(client, user, p["confirmation_id"])
-        assert r.status_code == 409 and code(r) == "restaurant_closed"
+        assert r.status_code == 409 and code(r) == "RESTAURANT_CLOSED"
     assert (await place(client, user, p["confirmation_id"])).status_code == 201  # not consumed
 
 
@@ -281,7 +281,7 @@ async def test_high_value_needs_second_ack(client, user):
     p = (await preview(client, user)).json()
     assert p["requires_high_value_ack"] is True and p["over_budget"] is True
     r = await place(client, user, p["confirmation_id"])
-    assert r.status_code == 409 and code(r) == "high_value_ack_required"
+    assert r.status_code == 409 and code(r) == "HIGH_VALUE_ACK_REQUIRED"
     r = await place(client, user, p["confirmation_id"], high_value_ack=True)
     assert r.status_code == 201 and r.json()["total"] == 2401
 
@@ -290,7 +290,7 @@ async def test_over_budget_warns_but_allows(client, user):
     await add(client, user, "D0001", 2)  # 686 > budget 500
     p = (await preview(client, user)).json()
     assert p["over_budget"] is True and p["requires_high_value_ack"] is False
-    assert any("budget" in w for w in p["warnings"])
+    assert [w["code"] for w in p["warnings"]] == ["OVER_BUDGET"]
     assert (await place(client, user, p["confirmation_id"])).status_code == 201
 
 
@@ -310,7 +310,7 @@ async def test_allergen_rules_rechecked_at_place(client, user):
     p = (await preview(client, user)).json()
     async with patched(Dish, "D0001", allergens=["peanut"]):
         r = await place(client, user, p["confirmation_id"])
-        assert r.status_code == 422 and code(r) == "dish_not_allowed"
+        assert r.status_code == 422 and code(r) == "ALLERGEN_CONFLICT"
         assert (await preview(client, user)).status_code == 422
 
 
@@ -362,7 +362,7 @@ async def test_cancel_before_preparing_only(client, user, clock):
     o2 = await placed_order(client, user)
     clock.advance(seconds=step * 2)  # PREPARING
     r = await client.post(f"/api/orders/{o2['id']}/cancel", headers=user)
-    assert r.status_code == 409 and code(r) == "order_not_cancellable"
+    assert r.status_code == 409 and code(r) == "ORDER_NOT_CANCELLABLE"
     assert r.json()["error"]["details"]["status"] == "PREPARING"
 
 
@@ -370,7 +370,7 @@ async def test_orders_are_private_and_listed(client, user):
     o = await placed_order(client, user)
     other = await login(client)
     r = await client.get(f"/api/orders/{o['id']}", headers=other)
-    assert r.status_code == 404 and code(r) == "order_not_found"
+    assert r.status_code == 404 and code(r) == "ORDER_NOT_FOUND"
     assert (await client.post(f"/api/orders/{o['id']}/cancel", headers=other)).status_code == 404
     assert [x["id"] for x in (await client.get("/api/orders", headers=user)).json()] == [o["id"]]
     assert (await client.get("/api/orders", headers=other)).json() == []

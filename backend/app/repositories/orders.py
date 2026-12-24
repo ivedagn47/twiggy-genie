@@ -37,6 +37,12 @@ async def get_order(session: AsyncSession, order_id: uuid.UUID, user_id: uuid.UU
     return await session.scalar(select(Order).where(Order.id == order_id, Order.user_id == user_id))
 
 
+async def latest_order(session: AsyncSession, user_id: uuid.UUID) -> Order | None:
+    return await session.scalar(
+        select(Order).where(Order.user_id == user_id).order_by(Order.placed_at.desc()).limit(1)
+    )
+
+
 async def list_orders(session: AsyncSession, user_id: uuid.UUID, limit: int) -> Sequence[Order]:
     rows = await session.scalars(
         select(Order).where(Order.user_id == user_id).order_by(Order.placed_at.desc()).limit(limit)
