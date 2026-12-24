@@ -28,7 +28,9 @@ class Settings(BaseSettings):
 
     confirmation_ttl_seconds: int = 300
     high_value_threshold: int = 2000
-    sim_step_seconds: int = 15
+    sim_step_seconds: int = 15  # time between lifecycle stages
+    travel_speed_kmh: float = 20.0
+    pickup_buffer_minutes: int = 5
     enable_eval_token: bool = True
 
     llm_base_url: str = "https://openrouter.ai/api/v1"

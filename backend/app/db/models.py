@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -154,10 +155,16 @@ class Order(Base):
     confirmation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("order_confirmations.id"), unique=True
     )
+    # Last status written by the lifecycle; the current one is derived from placed_at on each read.
     status: Mapped[OrderStatus] = mapped_column(Enum(OrderStatus, name="order_status"))
-    items: Mapped[list] = mapped_column(JSONB)
+    items: Mapped[list] = mapped_column(JSONB)  # name, price and quantity copied at placement
     total: Mapped[int] = mapped_column(Integer)
     eta_minutes: Mapped[int] = mapped_column(Integer)
+    delivery_address: Mapped[str | None] = mapped_column(Text)
+    delivery_lat: Mapped[float] = mapped_column(Float)
+    delivery_lng: Mapped[float] = mapped_column(Float)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now_col()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -165,10 +172,13 @@ class Order(Base):
 
 
 class OrderEvent(Base):
+    """One row per status an order reached. Order history and live tracking both read this."""
+
     __tablename__ = "order_events"
+    __table_args__ = (UniqueConstraint("order_id", "status", name="uq_order_events_order_status"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("orders.id", ondelete="CASCADE"), index=True
     )
     status: Mapped[OrderStatus] = mapped_column(Enum(OrderStatus, name="order_status"))
-    at: Mapped[datetime] = _now_col()
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

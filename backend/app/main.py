@@ -1,14 +1,16 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 
-from app.api import auth, eval
+from app.api import auth, cart, eval, orders, restaurants
 from app.core.config import get_settings
 from app.db.session import engine
 from app.mcp.auth import RequireUser
 from app.mcp.server import mcp
+from app.services.errors import DomainError
 
 settings = get_settings()
 
@@ -38,8 +40,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(auth.router)
-app.include_router(eval.router)
+for router in (auth.router, eval.router, restaurants.router, cart.router, orders.router):
+    app.include_router(router)
+
+
+@app.exception_handler(DomainError)
+async def domain_error(_: Request, e: DomainError) -> JSONResponse:
+    return JSONResponse(
+        {"error": {"code": e.code, "message": e.message, "details": e.details}}, e.status
+    )
+
 
 # Mounted last at the root, so FastAPI routes match first and the MCP endpoint is exactly /mcp.
 app.mount("/", RequireUser(mcp_app))

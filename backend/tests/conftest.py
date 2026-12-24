@@ -15,6 +15,7 @@ os.environ["DATABASE_URL"] = _test_url.render_as_string(hide_password=False)
 get_settings.cache_clear()
 
 import asyncio  # noqa: E402
+from datetime import UTC, datetime, timedelta  # noqa: E402
 
 import httpx  # noqa: E402
 import psycopg  # noqa: E402
@@ -22,7 +23,8 @@ import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app.db.models import Base  # noqa: E402
-from app.db.session import engine  # noqa: E402
+from app.db.seed import load_dataset  # noqa: E402
+from app.db.session import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -42,6 +44,8 @@ async def _schema():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
+    async with SessionLocal() as session, session.begin():
+        await load_dataset(session)
     yield
     await engine.dispose()
 
@@ -51,6 +55,25 @@ async def _clean_users():
     yield
     async with engine.begin() as conn:
         await conn.execute(text("TRUNCATE users CASCADE"))
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.t = datetime.now(UTC)
+
+    def __call__(self) -> datetime:
+        return self.t
+
+    def advance(self, **kwargs: float) -> None:
+        self.t += timedelta(**kwargs)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> FakeClock:
+    """Controls commerce time: services read app.core.clock.now."""
+    fake = FakeClock()
+    monkeypatch.setattr("app.core.clock.now", fake)
+    return fake
 
 
 @pytest.fixture(scope="session")
