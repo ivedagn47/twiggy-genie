@@ -4,15 +4,32 @@ from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 IntentKind = Literal[
     "order", "browse", "edit_cart", "view_cart", "checkout", "track", "cancel", "other"
 ]
 
 
+NULL_STRINGS = {"none", "null", "nil", "n/a", ""}
+
+
+def drop_null_strings(args: dict) -> dict:
+    """Some models write the string "None" / "null" for an empty field. Treat those as absent."""
+    return {
+        k: v
+        for k, v in args.items()
+        if not (v is None or (isinstance(v, str) and v.strip().lower() in NULL_STRINGS))
+    }
+
+
 class Intent(BaseModel):
     """What the user's latest message asks for. Filled in by the understand node's LLM."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_strings(cls, data: object) -> object:
+        return drop_null_strings(data) if isinstance(data, dict) else data
 
     intent: IntentKind = Field(
         description=(

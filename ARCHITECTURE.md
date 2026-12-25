@@ -142,6 +142,18 @@ It asks at most once per request. After the user answers, it acts on its best gu
 - **Rendering.** Model text goes through `react-markdown` with `skipHtml`. Links become plain text and images are dropped, so nothing from the model or restaurant data is inserted as HTML. The tool trace is a collapsible list (name, short argument summary, ok or error code). The cart panel shows items, quantities, subtotal, ETA, warnings, the preview and Confirm/No buttons. The buttons send the structured action described above.
 - **Reload.** The thread id is kept in `localStorage`; on load the chat calls `GET /api/genie/threads/{id}` and `GET /api/cart`.
 
+## Evals
+
+`evals/` is a client of the running backend and nothing more. It talks HTTP only, so it exercises auth, the agent, `/mcp` and the guardrails exactly as deployed. It runs against the Docker Compose stack (`docker compose up -d --wait`). The backend image migrates and seeds at start and reads `backend/.env` from a read-only mount.
+
+- `run.py` creates a user per run, drives the chat, says "yes" only where the intent is about confirming, and reads back the cart, orders and profile.
+- `checks.py` holds the deterministic verdicts, with reason codes. Ground truth is the dataset files, not the backend's policy code, so a guardrail bug can't hide behind the same bug in the checker.
+- `judge.py` is the LLM judge for reply quality only, on a different model. It is reported separately.
+- `report.py` holds the summary metrics and the README table generated from result files.
+- `compare.sh` recreates the backend container with `LLM_MODEL=<model>` for each model and runs the full eval.
+
+The SSE `done` event carries `model`. The `error` event carries a coarse `code`: `LLM_RATE_LIMITED`, `LLM_UNAVAILABLE` or `INTERNAL`. This separates provider outages from agent failures without exposing error text. Cost is computed from token counts and the `MODEL_PRICES` table in config.
+
 ## Data model
 
 Defined in `backend/app/db/models.py`, migrated with Alembic: `users`, `auth_tokens`, `restaurants`, `dishes`, `carts`, `cart_items`, `order_confirmations`, `orders`, `order_events`, `genie_threads`, `genie_runs` (plus LangGraph's checkpoint tables). Restaurant and dish ids keep the dataset values (R001, D0001).

@@ -14,6 +14,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 from app.agent.llm import RunMetrics
+from app.agent.state import drop_null_strings
 
 CART_TOOLS = {"add_to_cart", "update_cart_item", "clear_cart", "view_cart"}
 
@@ -122,7 +123,9 @@ class McpToolbox:
         return [self._schemas[n] for n in names]
 
     async def call(self, name: str, args: dict | None = None) -> ToolOutcome:
-        args = args or {}
+        # Drop "None"/"null" strings some models send for empty fields, so an optional argument
+        # left out is not sent as an invalid value. The server still validates everything.
+        args = drop_null_strings(args or {})
         writer = get_stream_writer()
         call_id = uuid.uuid4().hex[:8]
         writer({"type": "tool_call", "id": call_id, "name": name, "args": args})

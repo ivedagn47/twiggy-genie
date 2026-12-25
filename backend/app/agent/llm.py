@@ -1,5 +1,6 @@
 """The LLM seam. Graph nodes talk to GenieLLM, so tests can swap in a scripted fake."""
 
+import logging
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -13,6 +14,8 @@ from langchain_openai import ChatOpenAI
 from app.agent import prompts
 from app.agent.state import Intent, ReplyDecision
 from app.core.config import Settings
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -81,6 +84,9 @@ class ChatModelLLM:
         llm = self.chat.with_structured_output(Intent, method="function_calling", include_raw=True)
         out = await llm.ainvoke([SystemMessage(prompts.UNDERSTAND + "\n\n" + context), *messages])
         metrics.add_usage(getattr(out["raw"], "usage_metadata", None))
+        if out["parsed"] is None:
+            # Falls back to "other" (the fallback reply); log why, so it isn't silent.
+            log.warning("understand output did not parse: %s", str(out.get("parsing_error"))[:500])
         return out["parsed"] or Intent(intent="other", has_food_signal=False, refers_to_cart=False)
 
     async def classify_reply(self, question, reply, metrics) -> str:

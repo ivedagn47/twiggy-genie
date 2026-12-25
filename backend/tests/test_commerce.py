@@ -120,6 +120,15 @@ async def test_menu_outside_city_is_viewable_but_not_deliverable(client, user):
     assert r.status_code == 404 and code(r) == "RESTAURANT_NOT_FOUND"
 
 
+async def test_search_excludes_extra_allergens(client, user):
+    """exclude_allergens filters in SQL (it used to crash: generic ARRAY has no overlap())."""
+    params = {"exclude_allergens": ["dairy", "gluten"], "dishes_per_restaurant": 25, "limit": 50}
+    r = await client.get("/api/restaurants", params=params, headers=user)
+    assert r.status_code == 200, r.text
+    dishes = [d for rest in r.json()["results"] for d in rest["matching_dishes"]]
+    assert dishes and not any({"dairy", "gluten"} & set(d["allergens"]) for d in dishes)
+
+
 async def test_search_validation(client, user):
     r = await client.get(
         "/api/restaurants", params={"min_price": 300, "max_price": 100}, headers=user
