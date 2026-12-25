@@ -1,15 +1,46 @@
 # Architecture
 
-> Status: design as agreed for setup. Sections will be filled in as each piece is implemented.
+> Status: built through the Genie UI and evals. Sections below describe what is implemented.
 
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Evals["evals/run.py<br/>(HTTP client)"]
+    MCPClient["Any MCP client<br/>(Claude Desktop, Inspector)"]
+
+    subgraph Web["Next.js: display only"]
+        UI["Chat, cart panel,<br/>login, profile"]
+        Proxy["Rewrites /api/* to FastAPI"]
+    end
+
+    subgraph API["FastAPI backend"]
+        REST["REST: auth, commerce,<br/>eval token, Genie chat (SSE)"]
+        MCP["/mcp: MCP server<br/>10 tools, bearer per user"]
+        Services["Services: rules and guardrails<br/>(DomainError codes)"]
+        Genie["Genie agent (LangGraph)<br/>understand, act, pauses"]
+        Sim["Order simulator<br/>status from placed_at + clock"]
+    end
+
+    DB[("Postgres<br/>users, carts, orders,<br/>genie threads, checkpoints")]
+    LLM["LLM provider<br/>(Gemini or OpenRouter)"]
+    Judge["Judge model<br/>(evals only)"]
+
+    Browser -->|"same origin"| UI
+    UI --> Proxy
+    Proxy -->|"HTTP, SSE"| REST
+    Evals -->|"HTTP"| REST
+    MCPClient -->|"Streamable HTTP"| MCP
+    REST --> Services
+    MCP --> Services
+    Genie -->|"calls the same tools<br/>as an MCP client"| MCP
+    Genie -->|"tool calling only"| LLM
+    Evals -.->|"reply quality"| Judge
+    Services --> DB
+    Services --> Sim
+    Genie -->|"thread state"| DB
 ```
-Next.js (display only) ──HTTP + SSE──▶ FastAPI
-                                        ├── Commerce API, auth, order simulator
-                                        ├── /mcp  MCP server (Streamable HTTP, bearer token per user)
-                                        └── Genie agent (LangGraph) ──calls──▶ the same MCP tools
-                                                   │
-                                              Postgres (Neon)
-```
+
+Rules shown by the arrows: the web UI holds no keys or business rules. Genie reaches the tools through `/mcp` with the user's token, the same as any MCP client, so every guardrail applies to it too. Only the Genie agent talks to the LLM, and only for understanding, acting and classifying a yes or no. The eval harness is an HTTP client of the running backend.
 
 | Piece | Stack | Job |
 |---|---|---|
