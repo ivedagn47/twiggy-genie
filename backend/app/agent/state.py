@@ -7,7 +7,15 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field, model_validator
 
 IntentKind = Literal[
-    "order", "browse", "edit_cart", "view_cart", "checkout", "track", "cancel", "other"
+    "order",
+    "browse",
+    "edit_cart",
+    "view_cart",
+    "checkout",
+    "track",
+    "cancel",
+    "set_limits",
+    "other",
 ]
 
 
@@ -37,7 +45,10 @@ class Intent(BaseModel):
             "browse: only wants to see options, not order yet. "
             "edit_cart: change items already in the cart (quantity, remove, swap). "
             "view_cart: wants to see the cart. checkout: wants to order what's already in the cart. "
-            "track: order status. cancel: cancel an order. other: anything else."
+            "track: order status. cancel: cancel an order. "
+            "set_limits: only states or changes a limit, with no dish or other request "
+            "(e.g. 'my budget is 600', 'I'm vegetarian', 'needs to arrive in 20 min', "
+            "'no dairy'). other: anything else."
         )
     )
     has_food_signal: bool = Field(
@@ -45,6 +56,14 @@ class Intent(BaseModel):
     )
     refers_to_cart: bool = Field(
         description="True if it refers to something already chosen, e.g. 'make it two', 'swap the paneer'"
+    )
+    accepts_suggestion: bool = Field(
+        False,
+        description=(
+            "True if the message agrees to something Genie offered in its last reply "
+            "('yes', 'sure, show me', 'ok do that'). Then fill intent and dish_query from "
+            "what Genie offered, not from the user's original request."
+        ),
     )
     dish_query: str | None = Field(
         None, description="A specific dish the user named, e.g. 'paneer biryani'"

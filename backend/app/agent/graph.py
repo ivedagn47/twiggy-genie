@@ -58,8 +58,15 @@ Rt = Runtime[GenieContext]
 # ---------- helpers ----------
 
 
+def _status(text: str) -> None:
+    """What Genie is doing right now, shown while no text is streaming yet."""
+    get_stream_writer()({"type": "status", "text": text})
+
+
 def _say(text: str) -> AIMessage:
-    get_stream_writer()({"type": "text", "delta": text})
+    # Streamed as its own paragraph: a fixed message often follows the LLM's text in the same
+    # reply bubble, and without the break they run together ("budget.Here's your order").
+    get_stream_writer()({"type": "text", "delta": "\n\n" + text})
     return AIMessage(content=text)
 
 
@@ -160,6 +167,7 @@ def _uuid_or_none(value: str | None) -> str | None:
 async def understand(state: GenieState, runtime: Rt) -> dict:
     ctx = runtime.context
     history = _text_history(state.get("messages", []), include_checks=False)
+    _status("Understanding your request…")
     intent = await ctx.llm.understand(
         history, f"User profile: {_profile_line(ctx.profile)}", ctx.metrics
     )
@@ -169,6 +177,7 @@ async def understand(state: GenieState, runtime: Rt) -> dict:
         intent.intent in ("order", "browse")
         and (intent.has_food_signal or intent.dish_query)
         and not intent.refers_to_cart
+        and not intent.accepts_suggestion  # "yes" to an offer keeps the request's limits
         and not clarified  # an answer to Genie's question keeps the original request's limits
     )
     c = {} if fresh else dict(state.get("constraints") or {})
@@ -202,6 +211,7 @@ async def _route(intent: Intent, clarified: bool, tools: McpToolbox) -> tuple[st
         "cancel": "cancel_prepare",
         "view_cart": "show_cart",
         "checkout": "checkout",
+        "set_limits": "set_limits",
     }
     if intent.intent in fixed:
         return fixed[intent.intent], None
@@ -242,6 +252,38 @@ async def clarify(state: GenieState, runtime: Rt) -> dict:
     return {"messages": [_say(text)], "clarified": True, "clarify": None, "route": END}
 
 
+def _limits_text(c: dict) -> str:
+    parts = []
+    if c.get("max_total"):
+        parts.append(f"a total of INR {c['max_total']} or less")
+    if c.get("max_eta_minutes"):
+        parts.append(f"delivery within {c['max_eta_minutes']} min")
+    if c.get("diet"):
+        parts.append(f"{c['diet']} only")
+    if c.get("extra_allergens"):
+        parts.append("no " + ", ".join(c["extra_allergens"]))
+    return "; ".join(parts) or "your limits"
+
+
+async def set_limits(state: GenieState, runtime: Rt) -> dict:
+    """A message that only states a limit ("my budget is 600"). The limit was merged into this
+    chat's constraints by understand. A cart that exists is re-checked against it (and, if it
+    fits, previewed again); otherwise Genie notes it and asks what to find."""
+    ctx = runtime.context
+    limits = _limits_text(state.get("constraints") or {})
+    cart = await ctx.tools.call("view_cart")
+    if cart.ok and cart.data["items"]:
+        return {
+            "messages": [_say(f"Noted: {limits} for this order. Let me check your cart. ")],
+            "route": "check_constraints",
+        }
+    ctx.metrics.outcome = "limits_set"
+    return {
+        "messages": [_say(f"Noted: {limits} for this chat. What would you like to eat?")],
+        "route": END,
+    }
+
+
 async def fallback(state: GenieState, runtime: Rt) -> dict:
     runtime.context.metrics.outcome = "fallback"
     return {"messages": [_say(prompts.FALLBACK)], "route": END}
@@ -273,8 +315,9 @@ async def act(state: GenieState, runtime: Rt) -> dict:
     changed = bool(state.get("cart_changed"))
     pending = None
 
-    for _ in range(get_settings().genie_max_tool_rounds):
+    for round_no in range(get_settings().genie_max_tool_rounds):
         full: AIMessageChunk | None = None
+        _status("Thinking…" if round_no == 0 else "Looking at the results…")
         async for chunk in ctx.llm.act(convo + new, tools, ctx.metrics):
             if text := _chunk_text(chunk):
                 writer({"type": "text", "delta": text})
@@ -413,8 +456,9 @@ async def preview(state: GenieState, runtime: Rt) -> dict:
     )
     question = "Shall I place this order? (yes / no)"
     text = (
-        f"Here's your order from {p['restaurant_name']}:\n{lines}\n"
-        f"Total: INR {p['total']}, arriving in about {p['eta_minutes']} min.{notes}\n{question}"
+        f"Here's your order from {p['restaurant_name']}:\n\n{lines}\n\n"
+        f"**Total: INR {p['total']}**, arriving in about {p['eta_minutes']} min.{notes}\n\n"
+        f"{question}"
     )
     ctx.metrics.outcome = "preview"
     pending = {
@@ -447,6 +491,7 @@ async def _decide(state: GenieState, runtime: Rt, payload: dict) -> tuple[str, H
             return "no", HumanMessage(content="(clicked a button from an older preview)")
         yes = reply.get("action") == "confirm"
         return ("yes" if yes else "no"), HumanMessage(content="Yes, confirm." if yes else "No.")
+    _status("Reading your reply…")
     decision = await ctx.llm.classify_reply(state["pending"]["question"], str(reply), ctx.metrics)
     return decision, HumanMessage(content=str(reply))
 
@@ -715,6 +760,7 @@ def build_graph() -> StateGraph:
         "checkout": checkout,
         "cancel_prepare": cancel_prepare,
         "await_cancel": await_cancel,
+        "set_limits": set_limits,
     }
     for name, fn in nodes.items():
         g.add_node(name, fn)
@@ -728,7 +774,9 @@ def build_graph() -> StateGraph:
             "show_cart",
             "checkout",
             "cancel_prepare",
+            "set_limits",
         ],
+        "set_limits": ["check_constraints", END],
         "act": ["switch_prepare", "check_constraints", END],
         "check_constraints": ["preview", "act", END],
         "preview": ["await_confirm", END],

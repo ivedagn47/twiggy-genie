@@ -3,8 +3,6 @@
 import json
 import uuid
 
-from app.core.config import get_settings
-
 ACCEPT = {"accept": "application/json, text/event-stream"}
 EXPECTED_TOOLS = {
     "search_restaurants",
@@ -208,7 +206,7 @@ async def test_lifecycle_over_mcp(client, clock):
     ok(await call(client, tok, "add_to_cart", dish_id="D0001"))
     cid = ok(await call(client, tok, "preview_order"))["confirmation_id"]
     order = ok(await call(client, tok, "place_order", confirmation_id=cid))
-    clock.advance(seconds=get_settings().sim_step_seconds * 2)
+    clock.advance(minutes=2, seconds=10)  # PREPARING
     tracked = ok(await call(client, tok, "track_order", order_id=order["id"]))
     assert tracked["status"] == "PREPARING" and tracked["can_cancel"] is False
     assert (

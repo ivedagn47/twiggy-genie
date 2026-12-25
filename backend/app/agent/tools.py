@@ -51,6 +51,21 @@ def asgi_mcp_factory(app, url: str = "http://localhost/mcp") -> McpFactory:
     return open_session
 
 
+# Shown in the chat while a tool runs (the `status` SSE event).
+TOOL_STATUS = {
+    "search_restaurants": "Searching restaurants…",
+    "get_menu": "Reading the menu…",
+    "add_to_cart": "Adding to your cart…",
+    "update_cart_item": "Updating your cart…",
+    "clear_cart": "Clearing your cart…",
+    "view_cart": "Checking your cart…",
+    "preview_order": "Preparing your preview…",
+    "place_order": "Placing your order…",
+    "track_order": "Checking your order…",
+    "cancel_order": "Cancelling your order…",
+}
+
+
 @dataclass
 class ToolOutcome:
     ok: bool
@@ -128,6 +143,8 @@ class McpToolbox:
         args = drop_null_strings(args or {})
         writer = get_stream_writer()
         call_id = uuid.uuid4().hex[:8]
+        if status := TOOL_STATUS.get(name):
+            writer({"type": "status", "text": status})
         writer({"type": "tool_call", "id": call_id, "name": name, "args": args})
         started = time.perf_counter()
         result = await self.session.call_tool(name, args)

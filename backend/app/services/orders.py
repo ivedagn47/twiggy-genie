@@ -187,10 +187,26 @@ async def place_order(
 # ---------- lifecycle ----------
 
 
-def _reached(order: Order) -> list[tuple[OrderStatus, datetime]]:
-    step = timedelta(seconds=get_settings().sim_step_seconds)
+ACCEPT_AFTER_MIN = 1
+PREPARING_AFTER_MIN = 2
+
+
+def stage_offsets(prep_minutes: int, eta_minutes: int) -> list[float]:
+    """Minutes after placing at which each stage in STAGES is reached, from the order's own
+    times: out for delivery once the food is prepared, delivered at the ETA."""
+    out = max(prep_minutes, PREPARING_AFTER_MIN + 1)
+    delivered = max(eta_minutes, out + 1)
+    return [0, ACCEPT_AFTER_MIN, PREPARING_AFTER_MIN, out, delivered]
+
+
+def _reached(order: Order, prep_minutes: int) -> list[tuple[OrderStatus, datetime]]:
+    speedup = get_settings().sim_speedup
     end = order.cancelled_at or clock.now()
-    reached = [(s, order.placed_at + i * step) for i, s in enumerate(STAGES)]
+    offsets = stage_offsets(prep_minutes, order.eta_minutes)
+    reached = [
+        (s, order.placed_at + timedelta(minutes=m / speedup))
+        for s, m in zip(STAGES, offsets, strict=True)
+    ]
     reached = [(s, at) for s, at in reached if at <= end]
     if order.cancelled_at is not None:
         reached.append((OrderStatus.CANCELLED, order.cancelled_at))
@@ -199,7 +215,9 @@ def _reached(order: Order) -> list[tuple[OrderStatus, datetime]]:
 
 async def _sync(session: AsyncSession, order: Order) -> None:
     """Bring status and order_events up to date with the clock."""
-    reached = _reached(order)
+    dishes = await catalog_repo.get_dishes(session, [i["dish_id"] for i in order.items])
+    prep = max((d.prep_minutes for d in dishes.values()), default=0)
+    reached = _reached(order, prep)
     await repo.add_events(session, order.id, reached)
     order.status = reached[-1][0]
 

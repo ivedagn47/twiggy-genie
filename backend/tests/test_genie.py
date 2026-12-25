@@ -395,3 +395,70 @@ def test_tool_args_drop_none_strings():
         "q": "dosa",
         "limit": 0,
     }
+
+
+# ---------- a message that only states a limit ("my budget is 600")
+
+
+async def test_limit_alone_with_empty_cart_is_noted(client, llm, user):
+    llm.on("my budget is 600", "set_limits", has_food_signal=True, max_total=600)
+    t = await say(client, user, "my budget is 600")
+    assert t.done["outcome"] == "limits_set" and "INR 600" in t.text
+    assert "add_to_cart" not in t.tools and not llm.tools_offered  # act never ran
+
+
+async def test_limit_during_preview_rechecks_and_previews_again(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")
+    old = t.of("awaiting_confirmation")[0]["confirmation_id"]
+
+    llm.on("my budget is 600", "set_limits", has_food_signal=True, max_total=600)
+    t2 = await say(client, user, "my budget is 600", t.thread)
+    assert t2.done["outcome"] == "preview" and "place_order" not in t2.tools
+    new = t2.of("awaiting_confirmation")[0]["confirmation_id"]
+    assert new != old and "INR 600" in t2.text
+
+    t3 = await say(client, user, "yes", t.thread)
+    assert t3.done["outcome"] == "placed"
+
+
+async def test_limit_below_cart_total_is_not_previewed_blindly(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")  # INR 343
+
+    llm.on("my budget is 200", "set_limits", has_food_signal=True, max_total=200)
+    llm.script("Nothing in this cart fits INR 200; the dosa is INR 343.")
+    t2 = await say(client, user, "my budget is 200", t.thread)
+    assert t2.done["outcome"] != "preview" and "place_order" not in t2.tools
+
+
+async def test_status_events_say_what_genie_is_doing(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    t = await say(client, user, "a masala dosa")
+    statuses = [e["text"] for e in t.of("status")]
+    assert statuses[0] == "Understanding your request…"
+    assert "Searching restaurants…" in statuses and "Preparing your preview…" in statuses
+    # The first status comes before the first text of the reply.
+    kinds = [k for k, _ in t.events]
+    assert kinds.index("status") < kinds.index("text")
+
+
+async def test_yes_to_a_suggestion_follows_it_and_keeps_limits(client, llm, user):
+    llm.on(
+        "biryani in 30 minutes",
+        "browse",
+        has_food_signal=True,
+        dish_query="biryani",
+        max_eta_minutes=30,
+    )
+    llm.script("No biryani arrives within 30 minutes. Want to see kebabs instead?")
+    t = await say(client, user, "biryani in 30 minutes")
+
+    llm.on("yes", "browse", has_food_signal=True, accepts_suggestion=True, dish_query="kebab")
+    llm.script("Here are kebabs that arrive within 30 minutes.")
+    await say(client, user, "yes", t.thread)
+    system = llm.act_calls[-1][0].content
+    assert "within 30 min" in system  # the original limit survives the "yes"

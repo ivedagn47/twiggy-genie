@@ -56,7 +56,7 @@ README.md, ARCHITECTURE.md
 ```
 The intended repo name is `twiggy-genie-mcp`; the local folder is still `twiggy-genie`.
 
-Configuration is read in one place, `backend/app/core/config.py` (pydantic-settings, from `backend/.env`). That includes the confirmation TTL, the ₹2,000 threshold, the simulator step, the eval-token toggle and the LLM endpoint.
+Configuration is read in one place, `backend/app/core/config.py` (pydantic-settings, from `backend/.env`). That includes the confirmation TTL, the ₹2,000 threshold, the simulator speed (`SIM_SPEEDUP`), the eval-token toggle and the LLM endpoint.
 
 | Piece | Stack | Job |
 |---|---|---|

@@ -37,7 +37,7 @@ export function ProfileForm({ user: initial }: { user: User }) {
   }
 
   return (
-    <Card className="w-full max-w-lg">
+    <Card className="w-full max-w-lg border-orange-100 shadow-sm">
       <CardHeader>
         <CardTitle>Profile</CardTitle>
         {user.email && <p className="text-sm text-muted-foreground">{user.email}</p>}
@@ -86,7 +86,9 @@ export function ProfileForm({ user: initial }: { user: User }) {
               {status.text}
             </p>
           )}
-          <Button type="submit">Save</Button>
+          <Button type="submit" className="bg-gradient-to-r from-orange-500 to-rose-500 text-white hover:opacity-90">
+            Save
+          </Button>
         </form>
       </CardContent>
     </Card>
