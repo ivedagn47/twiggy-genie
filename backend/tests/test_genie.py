@@ -359,3 +359,39 @@ async def test_thread_history_restores_chat_and_pending(client, llm, user):
         f"/api/genie/threads/{t.thread}", headers={"authorization": f"Bearer {other}"}
     )
     assert r.status_code == 404
+
+
+# ---------- tolerance for models that write "None" for empty fields
+
+
+def test_intent_accepts_none_strings():
+    from app.agent.state import Intent
+
+    i = Intent.model_validate(
+        {
+            "intent": "order",
+            "has_food_signal": True,
+            "refers_to_cart": False,
+            "dish_query": "dessert",
+            "restaurant_query": "None",
+            "max_total": 150,
+            "max_eta_minutes": "None",
+            "diet": "null",
+        }
+    )
+    assert (i.intent, i.dish_query, i.max_total, i.max_eta_minutes, i.diet) == (
+        "order",
+        "dessert",
+        150,
+        None,
+        None,
+    )
+
+
+def test_tool_args_drop_none_strings():
+    from app.agent.state import drop_null_strings
+
+    assert drop_null_strings({"q": "dosa", "max_price": "None", "diet": "null", "limit": 0}) == {
+        "q": "dosa",
+        "limit": 0,
+    }

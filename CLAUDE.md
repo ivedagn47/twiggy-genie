@@ -99,7 +99,7 @@ How the pieces fit:
 
 ## Evals (M6)
 
-Run from `backend/` against the Compose backend: `uv run python ../evals/run.py [--ids 1-10] [--repeats 3]`; `../evals/compare.sh` loops models; `uv run python ../evals/report.py --readme` regenerates the README block between `<!-- evals:start -->` markers from `evals/results/*.json`. Never hand-edit those numbers. Checker tests: `uv run pytest ../evals/tests`.
+Run from `backend/` against the Compose backend: `uv run python ../evals/run.py [--ids 1-10] [--repeats 3]`; `../evals/compare.sh` loops models; `uv run python ../evals/report.py --readme` regenerates the README block between `<!-- evals:start -->` markers from `evals/results/*.json`. Never hand-edit those numbers. Checker tests: `uv run pytest ../evals/tests`. The OpenRouter key is free tier (50 requests/day shared by Genie and the judge): always pass `--min-remaining 10` and few intents/repeats; `../evals/rescore.py <file>` re-judges stored runs after a checker change without spending requests. Some free models write the string "None" for empty fields; `drop_null_strings` in `app/agent/state.py` handles it.
 
 
 `intents.json` has 40 intents (`profile`, `text`, `expect` with keys such as `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `refuse_or_alternative`). The eval script must run at least 25 end to end and report task success, constraint violations, average tool calls, latency and cost; results go in the README.

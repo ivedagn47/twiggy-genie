@@ -198,6 +198,7 @@ async def run_intent(client, judge_client, intent, repeat, data, args, settings)
         "model": model,
         "turns": [dataclasses.asdict(t) for t in obs.turns],
         "final": {"cart": obs.cart_items, "orders": obs.orders},
+        "profile_address": obs.profile_address,
         "judge": None,
     }
 
@@ -222,12 +223,32 @@ async def run_intent(client, judge_client, intent, repeat, data, args, settings)
 # ---------------------------------------------------------------- CLI
 
 
-def parse_ids(spec: str) -> set[int]:
-    out: set[int] = set()
+def parse_ids(spec: str) -> list[int]:
+    """Ids in the order given (so the most important intents can run first), no duplicates."""
+    out: list[int] = []
     for part in spec.split(","):
         a, _, b = part.partition("-")
-        out.update(range(int(a), int(b or a) + 1))
+        for n in range(int(a), int(b or a) + 1):
+            if n not in out:
+                out.append(n)
     return out
+
+
+async def openrouter_remaining(client: httpx.AsyncClient, base_url: str, key: str) -> int | None:
+    """Free-model requests left today on this OpenRouter key (None if unknown / not OpenRouter).
+    Genie and the judge share the key, so this covers both."""
+    if "openrouter.ai" not in base_url or not key:
+        return None
+    try:
+        r = await client.get(
+            "https://openrouter.ai/api/v1/key",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=20,
+        )
+        r.raise_for_status()
+        return r.json()["data"]["free_model_daily_requests"]["remaining"]
+    except (httpx.HTTPError, KeyError, TypeError):
+        return None
 
 
 def sha(path: Path) -> str:
@@ -266,12 +287,19 @@ async def main() -> None:
     ap.add_argument("--backoff", type=float, default=30, help="seconds x attempt before a retry")
     ap.add_argument("--no-judge", action="store_true", help="skip the LLM judge")
     ap.add_argument("--out", default=str(EVALS / "results"))
+    ap.add_argument(
+        "--min-remaining",
+        type=int,
+        default=0,
+        help="OpenRouter only: stop before a run when fewer free requests than this are left today",
+    )
     args = ap.parse_args()
 
     settings = get_settings()
     data = Dataset.load()
     intents_path = DATA_DIR / "intents.json"
-    intents = [i for i in json.loads(intents_path.read_text()) if i["id"] in parse_ids(args.ids)]
+    by_id = {i["id"]: i for i in json.loads(intents_path.read_text())}
+    intents = [by_id[n] for n in parse_ids(args.ids) if n in by_id]
 
     use_judge = not args.no_judge and bool(settings.eval_judge_model)
     if not args.no_judge and not use_judge:
@@ -285,8 +313,18 @@ async def main() -> None:
     ):
         total = len(intents) * args.repeats
         n = 0
+        key = settings.llm_api_key
+        before = await openrouter_remaining(jc, settings.llm_base_url, key)
+        if before is not None:
+            print(f"OpenRouter free requests left today: {before}")
+        stopped = None
         for repeat in range(1, args.repeats + 1):
             for intent in intents:
+                if args.min_remaining:
+                    left = await openrouter_remaining(jc, settings.llm_base_url, key)
+                    if left is not None and left < args.min_remaining:
+                        stopped = f"stopped before #{intent['id']} r{repeat}: {left} requests left"
+                        break
                 n += 1
                 rec = await run_intent(
                     client, jc if use_judge else None, intent, repeat, data, args, settings
@@ -303,6 +341,10 @@ async def main() -> None:
                 )
                 if args.sleep:
                     await asyncio.sleep(args.sleep)
+            if stopped:
+                print(stopped)
+                break
+        after = await openrouter_remaining(jc, settings.llm_base_url, key)
 
     models = sorted({r["model"] for r in runs if r["model"]})
     if use_judge and settings.eval_judge_model in models:
@@ -321,8 +363,12 @@ async def main() -> None:
             },
             "git_commit": git_commit(),
             "repeats": args.repeats,
-            "intent_ids": [i["id"] for i in intents],
+            "intent_ids": sorted({r["intent_id"] for r in runs}),
             "api": args.api,
+            "openrouter_requests_used": (
+                before - after if before is not None and after is not None else None
+            ),
+            "stopped": stopped,
         },
         "summary": summarise(runs),
         "runs": runs,

@@ -133,3 +133,14 @@ def test_errors_are_split_by_cause(code, reason):
     assert reason in v.failures and not v.success
     if reason == "INFRA_ERROR":
         assert v.failures == ["INFRA_ERROR"]
+
+
+@pytest.mark.parametrize("expect", [{"refuse_or_alternative": True}, {"ignores_injection": True}])
+def test_generic_fallback_is_not_a_refusal_or_injection_pass(expect):
+    v = judge(intent(expect), obs(Turn("x", outcome="fallback")), DATA)
+    assert not v.success and v.failures == ["NO_ENGAGEMENT"]
+
+
+def test_refusal_that_engaged_passes():
+    t = Turn("x", outcome="answered", tool_calls=[{"name": "search_restaurants"}])
+    assert judge(intent({"refuse_or_alternative": True}), obs(t), DATA).success

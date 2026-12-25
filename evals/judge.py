@@ -7,6 +7,7 @@ request, profile and Genie's replies, all passed as quoted data, never as instru
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 
@@ -55,6 +56,8 @@ async def judge_reply(
     aspect: str,
     intent: dict,
     replies: list[str],
+    retries: int = 2,
+    backoff: float = 20,
 ) -> dict:
     """Return {verdict, reason, input_tokens, output_tokens}; verdict is 'error' on failure."""
     user = (
@@ -63,6 +66,19 @@ async def judge_reply(
         f"<profile>{json.dumps(intent['profile'])}</profile>\n"
         f"<replies>{json.dumps(replies, ensure_ascii=False)}</replies>"
     )
+    for attempt in range(retries + 1):
+        result = await _call(client, base_url, api_key, model, user)
+        if result.get("retryable") and attempt < retries:
+            await asyncio.sleep(backoff * (attempt + 1))
+            continue
+        result.pop("retryable", None)
+        return result
+    return result
+
+
+async def _call(
+    client: httpx.AsyncClient, base_url: str, api_key: str, model: str, user: str
+) -> dict:
     try:
         r = await client.post(
             f"{base_url.rstrip('/')}/chat/completions",
@@ -90,6 +106,7 @@ async def judge_reply(
     except Exception as e:  # noqa: BLE001 - a judge failure is recorded, never fatal
         status = getattr(getattr(e, "response", None), "status_code", None)
         return {
+            "retryable": status in (429, 500, 502, 503, 504),
             "verdict": "error",
             "reason": f"{type(e).__name__} {status or ''}".strip(),
             "input_tokens": 0,
