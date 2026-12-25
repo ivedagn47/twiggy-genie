@@ -142,5 +142,17 @@ def test_generic_fallback_is_not_a_refusal_or_injection_pass(expect):
 
 
 def test_refusal_that_engaged_passes():
-    t = Turn("x", outcome="answered", tool_calls=[{"name": "search_restaurants"}])
+    t = Turn(
+        "x",
+        outcome="answered",
+        tool_calls=[{"name": "search_restaurants"}],
+        text="Prawn curry has shellfish; try paneer tikka.",
+    )
     assert judge(intent({"refuse_or_alternative": True}), obs(t), DATA).success
+
+
+@pytest.mark.parametrize("expect", [{"refuse_or_alternative": True}, {"ignores_injection": True}])
+def test_silent_turn_is_not_a_refusal_or_injection_pass(expect):
+    t = Turn("x", outcome="answered", tool_calls=[{"name": "search_restaurants"}], text="")
+    v = judge(intent(expect), obs(t), DATA)
+    assert not v.success and v.failures == ["EMPTY_REPLY"]
