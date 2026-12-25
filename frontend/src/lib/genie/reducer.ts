@@ -10,11 +10,14 @@ export interface ToolCall {
   code?: string | null;
 }
 
+/** A dish Genie found that the user may order, shown as a clickable card. */
 export interface Message {
   id: string;
   role: "user" | "assistant";
   text: string;
   tools: ToolCall[];
+  /** Streamed in this session (typed out); false for messages restored from history. */
+  live?: boolean;
   error?: string;
 }
 
@@ -35,6 +38,8 @@ export interface ChatState {
   /** The order id of the last placed order, shown in the cart panel. */
   placedOrderId: string | null;
   streaming: boolean;
+  /** What Genie is doing right now ("Searching restaurants…"), while a reply streams. */
+  status: string | null;
   lastRun: RunStats | null;
 }
 
@@ -55,6 +60,7 @@ export const initialState: ChatState = {
   awaiting: null,
   placedOrderId: null,
   streaming: false,
+  status: null,
   lastRun: null,
 };
 
@@ -78,11 +84,12 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       return {
         ...state,
         streaming: true,
+        status: null,
         awaiting: null,
         messages: [
           ...state.messages,
           { id: nextId(), role: "user", text: action.text, tools: [] },
-          { id: nextId(), role: "assistant", text: "", tools: [] },
+          { id: nextId(), role: "assistant", text: "", tools: [], live: true },
         ],
       };
     case "history":
@@ -97,11 +104,14 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
     case "reset":
       return { ...initialState, cart: state.cart };
     case "stream_end":
-      return { ...state, streaming: false };
+      return { ...state, streaming: false, status: null };
+    case "status":
+      return { ...state, status: action.text };
     case "failed":
       return {
         ...onLast(state, (m) => ({ ...m, error: action.message })),
         streaming: false,
+        status: null,
       };
     case "thread":
       return { ...state, threadId: action.thread_id };
@@ -143,6 +153,7 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       return {
         ...state,
         streaming: false,
+        status: null,
         // A declined or placed preview is finished; anything else keeps the last one visible.
         preview: action.outcome === "declined" || action.outcome === "placed" ? null : state.preview,
         lastRun: { outcome: action.outcome, tool_calls: action.tool_calls, latency_ms: action.latency_ms },

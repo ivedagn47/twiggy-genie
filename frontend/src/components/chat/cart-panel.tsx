@@ -28,14 +28,24 @@ interface Props {
 export function CartPanel({ cart, preview, awaiting, placedOrderId, busy, onAnswer }: Props) {
   const items = cart?.items ?? [];
   return (
-    <Card className="h-fit" data-testid="cart-panel">
+    <Card className="h-fit border-orange-100 shadow-sm" data-testid="cart-panel">
       <CardHeader>
-        <CardTitle>Your cart</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <span aria-hidden>🛒</span> Your cart
+          {items.length > 0 && (
+            <span className="ml-auto rounded-full bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-700">
+              {cart?.item_count ?? items.length} item{(cart?.item_count ?? items.length) === 1 ? "" : "s"}
+            </span>
+          )}
+        </CardTitle>
         {cart?.restaurant && <p className="text-sm text-muted-foreground">{cart.restaurant.name}</p>}
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {items.length === 0 ? (
-          <p className="text-muted-foreground">Empty. Ask Genie for something to eat.</p>
+          <div className="rounded-xl border border-dashed border-orange-200 bg-orange-50/50 p-4 text-center text-muted-foreground">
+            <div className="text-2xl" aria-hidden>🥡</div>
+            Empty. Ask Genie for something to eat.
+          </div>
         ) : (
           <ul className="space-y-1" aria-label="Cart items">
             {items.map((i) => (
@@ -50,9 +60,9 @@ export function CartPanel({ cart, preview, awaiting, placedOrderId, busy, onAnsw
           </ul>
         )}
         {cart && items.length > 0 && (
-          <dl className="grid grid-cols-2 gap-y-1 border-t pt-3">
+          <dl className="grid grid-cols-2 gap-y-1 border-t border-orange-100 pt-3">
             <dt>Subtotal</dt>
-            <dd className="text-right tabular-nums" data-testid="cart-total">{inr(cart.subtotal)}</dd>
+            <dd className="text-right font-semibold tabular-nums text-orange-700" data-testid="cart-total">{inr(cart.subtotal)}</dd>
             {cart.eta_minutes != null && (
               <>
                 <dt>ETA</dt>
@@ -68,8 +78,8 @@ export function CartPanel({ cart, preview, awaiting, placedOrderId, busy, onAnsw
         ))}
 
         {preview && (
-          <section className="space-y-1 rounded-md border p-3" data-testid="preview">
-            <h3 className="font-medium">Order preview</h3>
+          <section className="space-y-1 rounded-xl border border-violet-200 bg-violet-50/60 p-3" data-testid="preview">
+            <h3 className="font-medium text-violet-800">🧾 Order preview</h3>
             <p>
               Total <strong className="tabular-nums">{inr(preview.total)}</strong> · arrives in about{" "}
               {preview.eta_minutes} min
@@ -88,7 +98,11 @@ export function CartPanel({ cart, preview, awaiting, placedOrderId, busy, onAnsw
         <CardFooter className="flex-col items-stretch gap-2">
           <p className="text-sm font-medium">{QUESTION[awaiting.kind]}</p>
           <div className="flex gap-2">
-            <Button className="flex-1" disabled={busy} onClick={() => onAnswer("confirm")}>
+            <Button
+              className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-500 text-white hover:opacity-90"
+              disabled={busy}
+              onClick={() => onAnswer("confirm")}
+            >
               {awaiting.kind === "confirm_cancel" ? "Yes, cancel" : "Confirm"}
             </Button>
             <Button className="flex-1" variant="outline" disabled={busy} onClick={() => onAnswer("decline")}>

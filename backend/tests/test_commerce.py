@@ -332,17 +332,21 @@ async def placed_order(client, h) -> dict:
     return (await place(client, h, p["confirmation_id"])).json()
 
 
-async def test_status_advances_with_time_and_events_are_recorded(client, user, clock):
-    step = get_settings().sim_step_seconds
-    o = await placed_order(client, user)
+async def test_status_follows_the_orders_own_times(client, user, clock):
+    o = await placed_order(client, user)  # D0001: 10 min prep
+    eta = o["eta_minutes"]
     track = lambda: client.get(f"/api/orders/{o['id']}", headers=user)  # noqa: E731
 
     assert (await track()).json()["status"] == "PLACED"
-    clock.advance(seconds=step)
+    clock.advance(seconds=50)
+    assert (await track()).json()["status"] == "PLACED"  # not out for delivery a minute in
+    clock.advance(seconds=20)  # 1m10s
     assert (await track()).json()["status"] == "ACCEPTED"
-    clock.advance(seconds=step * 2)
+    clock.advance(minutes=2)  # 3m10s
+    assert (await track()).json()["status"] == "PREPARING"
+    clock.advance(minutes=7)  # 10m10s: prep done
     assert (await track()).json()["status"] == "OUT_FOR_DELIVERY"
-    clock.advance(seconds=step * 10)
+    clock.advance(minutes=eta)
     final = (await track()).json()
     assert final["status"] == "DELIVERED" and final["can_cancel"] is False
     assert [e["status"] for e in final["events"]] == [
@@ -354,22 +358,30 @@ async def test_status_advances_with_time_and_events_are_recorded(client, user, c
     ]
 
 
-async def test_cancel_before_preparing_only(client, user, clock):
-    step = get_settings().sim_step_seconds
+async def test_sim_speedup_compresses_the_schedule(client, user, clock, monkeypatch):
+    monkeypatch.setattr(get_settings(), "sim_speedup", 60.0)
     o = await placed_order(client, user)
-    clock.advance(seconds=step)  # ACCEPTED
+    clock.advance(seconds=o["eta_minutes"] + 1)  # minutes become seconds
+    assert (await client.get(f"/api/orders/{o['id']}", headers=user)).json()[
+        "status"
+    ] == "DELIVERED"
+
+
+async def test_cancel_before_preparing_only(client, user, clock):
+    o = await placed_order(client, user)
+    clock.advance(seconds=70)  # ACCEPTED
     r = await client.post(f"/api/orders/{o['id']}/cancel", headers=user)
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "CANCELLED"
     assert [e["status"] for e in body["events"]] == ["PLACED", "ACCEPTED", "CANCELLED"]
-    clock.advance(seconds=step * 10)
+    clock.advance(minutes=120)
     assert (await client.get(f"/api/orders/{o['id']}", headers=user)).json()[
         "status"
     ] == "CANCELLED"
 
     o2 = await placed_order(client, user)
-    clock.advance(seconds=step * 2)  # PREPARING
+    clock.advance(minutes=2, seconds=10)  # PREPARING
     r = await client.post(f"/api/orders/{o2['id']}/cancel", headers=user)
     assert r.status_code == 409 and code(r) == "ORDER_NOT_CANCELLABLE"
     assert r.json()["error"]["details"]["status"] == "PREPARING"

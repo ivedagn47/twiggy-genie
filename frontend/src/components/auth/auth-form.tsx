@@ -46,9 +46,13 @@ export function AuthForm() {
   }
 
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <CardTitle>{mode === "login" ? "Log in to Twiggy Genie" : "Create an account"}</CardTitle>
+    <Card className="w-full max-w-md border-orange-100 shadow-lg">
+      <CardHeader className="text-center">
+        <div className="text-4xl" aria-hidden>🧞</div>
+        <CardTitle className="bg-gradient-to-r from-orange-600 to-rose-600 bg-clip-text text-2xl text-transparent">
+          {mode === "login" ? "Welcome back" : "Join Twiggy Genie"}
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">Order food just by chatting.</p>
       </CardHeader>
       <CardContent>
         <form className="space-y-3" onSubmit={onSubmit}>
@@ -102,7 +106,11 @@ export function AuthForm() {
             </>
           )}
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-          <Button type="submit" className="w-full" disabled={busy}>
+          <Button
+            type="submit"
+            className="w-full bg-gradient-to-r from-orange-500 to-rose-500 text-white hover:opacity-90"
+            disabled={busy}
+          >
             {mode === "login" ? "Log in" : "Sign up"}
           </Button>
           <button type="button" className="w-full text-sm text-muted-foreground underline"

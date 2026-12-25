@@ -11,6 +11,7 @@ export type Awaiting =
 export type GenieEvent =
   | { type: "thread"; thread_id: string }
   | { type: "text"; delta: string }
+  | { type: "status"; text: string }
   | { type: "tool_call"; id: string; name: string; args: Record<string, unknown> }
   | {
       type: "tool_result";

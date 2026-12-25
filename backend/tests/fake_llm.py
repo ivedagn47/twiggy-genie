@@ -18,6 +18,7 @@ class FakeLLM:
         self.intents: dict[str, Intent] = {}
         self.steps: deque = deque()
         self.tools_offered: list[list[str]] = []
+        self.act_calls: list[list] = []  # the messages each act() call received
 
     def on(self, text: str, intent: str, **fields) -> None:
         """What understand() returns for this user message."""
@@ -46,6 +47,7 @@ class FakeLLM:
 
     async def act(self, messages, tools, metrics):
         self.tools_offered.append([t["function"]["name"] for t in tools])
+        self.act_calls.append(list(messages))
         step = self.steps.popleft() if self.steps else "Done."
         metrics.add_usage({"input_tokens": 300, "output_tokens": 40})
         if isinstance(step, str):

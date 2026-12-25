@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -28,7 +29,10 @@ class Settings(BaseSettings):
 
     confirmation_ttl_seconds: int = 300
     high_value_threshold: int = 2000
-    sim_step_seconds: int = 15  # time between lifecycle stages
+    # Order simulator: stages follow each order's own times (accepted ~1 min, preparing ~2 min,
+    # out for delivery when the prep time is done, delivered at the ETA). SIM_SPEEDUP divides
+    # every offset, e.g. 60 turns a 42-minute order into 42 seconds for a demo.
+    sim_speedup: float = Field(1.0, gt=0)
     travel_speed_kmh: float = 20.0
     pickup_buffer_minutes: int = 5
     enable_eval_token: bool = True

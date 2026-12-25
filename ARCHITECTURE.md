@@ -1,15 +1,46 @@
 # Architecture
 
-> Status: design as agreed for setup. Sections will be filled in as each piece is implemented.
+> Status: built through the Genie UI and evals. Sections below describe what is implemented.
 
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Evals["evals/run.py<br/>(HTTP client)"]
+    MCPClient["Any MCP client<br/>(Claude Desktop, Inspector)"]
+
+    subgraph Web["Next.js: display only"]
+        UI["Chat, cart panel,<br/>login, profile"]
+        Proxy["Rewrites /api/* to FastAPI"]
+    end
+
+    subgraph API["FastAPI backend"]
+        REST["REST: auth, commerce,<br/>eval token, Genie chat (SSE)"]
+        MCP["/mcp: MCP server<br/>10 tools, bearer per user"]
+        Services["Services: rules and guardrails<br/>(DomainError codes)"]
+        Genie["Genie agent (LangGraph)<br/>understand, act, pauses"]
+        Sim["Order simulator<br/>status from placed_at + clock"]
+    end
+
+    DB[("Postgres<br/>users, carts, orders,<br/>genie threads, checkpoints")]
+    LLM["LLM provider<br/>(Gemini or OpenRouter)"]
+    Judge["Judge model<br/>(evals only)"]
+
+    Browser -->|"same origin"| UI
+    UI --> Proxy
+    Proxy -->|"HTTP, SSE"| REST
+    Evals -->|"HTTP"| REST
+    MCPClient -->|"Streamable HTTP"| MCP
+    REST --> Services
+    MCP --> Services
+    Genie -->|"calls the same tools<br/>as an MCP client"| MCP
+    Genie -->|"tool calling only"| LLM
+    Evals -.->|"reply quality"| Judge
+    Services --> DB
+    Services --> Sim
+    Genie -->|"thread state"| DB
 ```
-Next.js (display only) ──HTTP + SSE──▶ FastAPI
-                                        ├── Commerce API, auth, order simulator
-                                        ├── /mcp  MCP server (Streamable HTTP, bearer token per user)
-                                        └── Genie agent (LangGraph) ──calls──▶ the same MCP tools
-                                                   │
-                                              Postgres (Neon)
-```
+
+Rules shown by the arrows: the web UI holds no keys or business rules. Genie reaches the tools through `/mcp` with the user's token, the same as any MCP client, so every guardrail applies to it too. Only the Genie agent talks to the LLM, and only for understanding, acting and classifying a yes or no. The eval harness is an HTTP client of the running backend.
 
 | Piece | Stack | Job |
 |---|---|---|
@@ -56,7 +87,7 @@ Next.js (display only) ──HTTP + SSE──▶ FastAPI
 
 **Search.** SQL handles city, open, cuisine, text, price, rating, spice and the extra allergen exclusions. The service then applies the diet filter, the ETA filter and `allowed_only`. It returns restaurants that have at least one matching dish, with their top matching dishes, sorted by rating, ETA or price.
 
-**Order lifecycle.** No background worker. The status is derived from `placed_at` and the clock (`app/core/clock.py`) each time an order is read: each stage takes `SIM_STEP_SECONDS`, through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. Every status reached is written to `order_events` with the time it was reached; a unique `(order_id, status)` constraint keeps duplicates out. Order history and live tracking read the same table. Cancellation is allowed while the order is PLACED or ACCEPTED. Tests replace `clock.now` to move time forward.
+**Order lifecycle.** No background worker. The status is derived from `placed_at` and the clock (`app/core/clock.py`) each time an order is read, through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`. The stages follow the order's own times: accepted after 1 minute, preparing after 2, out for delivery when the dishes' prep time is done, and delivered at the order's ETA (`stage_offsets` in `app/services/orders.py`). `SIM_SPEEDUP` divides every offset for demos (60 turns minutes into seconds). Every status reached is written to `order_events` with the time it was reached; a unique `(order_id, status)` constraint keeps duplicates out. Order history and live tracking read the same table. Cancellation is allowed while the order is PLACED or ACCEPTED. Tests replace `clock.now` to move time forward.
 
 **REST routes.**
 - `GET /api/restaurants`: search.
@@ -95,6 +126,7 @@ Everything else is a fixed route in code:
 
 ```
 understand ─┬─ clarify (one question) ─ fallback ("I can search, edit your cart, place or track an order")
+            ├─ set_limits ("my budget is 600") ─→ check_constraints (cart re-checked, previewed again)
             ├─ track / show_cart / cancel_prepare → await_cancel (pause) → cancel_order
             ├─ checkout ─┐
             └─ act ──────┴→ check_constraints → preview_order → await_confirm (pause) → place_order
@@ -112,6 +144,8 @@ understand ─┬─ clarify (one question) ─ fallback ("I can search, edit yo
 
 It asks at most once per request. After the user answers, it acts on its best guess.
 
+**A message that only states a limit** ("my budget is 600", "no dairy", "in 20 minutes") is the `set_limits` intent. The limit is merged into this chat's constraints, but the saved profile is not changed. If the cart has items, it is checked again and a fresh preview is shown when it fits; otherwise Genie notes the limit and asks what to find.
+
 **Request limits in code.** Limits stated in the message ("under 300", "in 30 minutes", "no dairy", "I'm vegetarian") are stored in the graph state.
 - They are added to every `search_restaurants` call, whatever the LLM passes.
 - `check_constraints` checks the cart against them before any preview.
@@ -119,7 +153,7 @@ It asks at most once per request. After the user answers, it acts on its best gu
 
 **State and streaming**
 - **Thread state:** saved per thread in Postgres by LangGraph's `AsyncPostgresSaver`, which creates its own `checkpoint*` tables at startup. The `genie_threads` table maps each thread to its user.
-- **Endpoint:** `POST /api/genie/chat` streams SSE events: `thread`, `text` (token by token from `act`, whole messages from fixed nodes), `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation`, `error` and `done`.
+- **Endpoint:** `POST /api/genie/chat` streams SSE events: `thread`, `text` (token by token from `act`, whole messages from fixed nodes), `tool_call`, `tool_result`, `cart_updated`, `awaiting_confirmation`, `status` (what Genie is doing, e.g. "Searching restaurants…"), `error` and `done`.
 - **Pauses:** use LangGraph `interrupt()`. While a thread is paused, the next message on that thread is the answer. It can be typed text, which the LLM classifies, or a structured `action` `{type: confirm|decline, confirmation_id}` from a UI button, which skips the LLM. For an order, the action's id must equal the paused preview's id; otherwise it counts as a no. `place_order` still checks the id on the server either way.
 - **History:** `GET /api/genie/threads/{id}` (owner only) reads the checkpoint and returns the visible messages plus the pending interrupt payload.
 
@@ -139,7 +173,9 @@ It asks at most once per request. After the user answers, it acts on its best gu
 - **Pages.** `/` (chat with the cart beside it), `/login` (log in or sign up) and `/profile` (edits through `PATCH /api/auth/me`). Each page's server component reads the cookie, checks it against `/api/auth/me` inside `<Suspense>` (required with `cacheComponents`), and redirects. Client components run the chat.
 - **Stream.** `fetch` POSTs to `/api/genie/chat` and reads the body as SSE (`src/lib/genie/sse.ts`). It doesn't use EventSource, because the request is a POST with a JSON body.
 - **State.** One reducer (`src/lib/genie/reducer.ts`) folds every event into the messages, each reply's tool calls, the cart, the latest preview and the pending confirmation.
-- **Rendering.** Model text goes through `react-markdown` with `skipHtml`. Links become plain text and images are dropped, so nothing from the model or restaurant data is inserted as HTML. The tool trace is a collapsible list (name, short argument summary, ok or error code). The cart panel shows items, quantities, subtotal, ETA, warnings, the preview and Confirm/No buttons. The buttons send the structured action described above.
+- **Rendering.** Model text goes through `react-markdown` with `skipHtml`. Links become plain text and images are dropped, so nothing from the model or restaurant data is inserted as HTML.
+- **Steps.** Under each reply, a plain-language steps line ("Searched ×2 · Added to cart · Prepared preview") replaces the raw tool list. Raw tool names and arguments are not shown in the UI. The cart panel shows items, quantities, subtotal, ETA, warnings, the preview and Confirm/No buttons. The buttons send the structured action described above.
+- **Streaming.** Real tokens are appended as they arrive. The UI types each live reply out a few characters per frame (`typed-text.tsx`), which smooths the bursts some free models emit and the fixed messages that arrive whole. While no text has arrived, the bubble shows the latest `status` event instead of a bare "Thinking…".
 - **Reload.** The thread id is kept in `localStorage`; on load the chat calls `GET /api/genie/threads/{id}` and `GET /api/cart`.
 
 ## Evals

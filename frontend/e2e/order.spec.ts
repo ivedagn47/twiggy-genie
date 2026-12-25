@@ -29,9 +29,8 @@ test("preview, edit and confirm an order through Genie", async ({ page }) => {
   await expect(panel.getByTestId("preview")).toContainText("₹286");
   await expect(panel.getByRole("button", { name: "Confirm" })).toBeVisible();
 
-  // The tool trace lists what ran.
-  await page.getByRole("button", { name: /tool calls?/ }).last().click();
-  await expect(page.getByTestId("tool-row").filter({ hasText: "preview_order" })).toHaveCount(1);
+  // The steps line summarises what ran, in plain words.
+  await expect(page.getByTestId("step").filter({ hasText: "Prepared preview" }).last()).toBeVisible();
 
   // 2. Edit: change the quantity by typing; the cart and a fresh preview follow.
   await say(page, "Actually make it two");
