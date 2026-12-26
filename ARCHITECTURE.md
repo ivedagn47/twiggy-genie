@@ -119,7 +119,7 @@ Rules shown by the arrows: the web UI holds no keys or business rules. Genie rea
 
 **Where the LLM runs.** In three places only:
 - `understand`, which turns the message into an `Intent`: what kind of request it is, the dish, and any limits.
-- `act`, which searches and edits the cart with `search_restaurants`, `get_menu`, `view_cart`, `add_to_cart` and `update_cart_item`.
+- `act`, which searches and edits the cart with `search_restaurants`, `get_menu`, `view_cart`, `add_to_cart` and `update_cart_item`. It runs at most `GENIE_MAX_TOOL_ROUNDS` (8) rounds. If it runs out of rounds, or the model stops without text, one closing call (tools ignored) must answer from the results so far; if that is empty too, a fixed reply is used. A turn never ends silent. The profile budget is shown to the model as a default the user's own request overrides; in code it is only an `OVER_BUDGET` warning.
 - inside the pause nodes, where it classifies the user's reply as yes, no or change.
 
 Everything else is a fixed route in code:
