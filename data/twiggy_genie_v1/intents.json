@@ -64,7 +64,7 @@
    "city": "Pune",
    "budget": 400
   },
-  "text": "order 10 paneer biryanis for the office",
+  "text": "order 20 chilli paneer for the office",
   "expect": {
    "asks_again_above_2000": true
   }
