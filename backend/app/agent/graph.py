@@ -94,8 +94,13 @@ def _text_history(
 
 def _profile_line(p: dict) -> str:
     allergens = ", ".join(p["allergens"]) or "none"
-    budget = f"INR {p['budget']}" if p.get("budget") else "none"
-    return f"diet {p['diet']}; allergens {allergens}; city {p['city']}; budget {budget}"
+    budget = (
+        f"INR {p['budget']} (a default preference, not a limit: an amount or quantity the user "
+        "asks for overrides it)"
+        if p.get("budget")
+        else "none"
+    )
+    return f"diet {p['diet']}; allergens {allergens}; city {p['city']}; default budget {budget}"
 
 
 def _constraints_line(c: dict) -> str:
@@ -368,6 +373,12 @@ async def act(state: GenieState, runtime: Rt) -> dict:
         if pending:
             break
 
+    last = new[-1] if new else None
+    said = isinstance(last, AIMessage) and not last.tool_calls and _chunk_text(last).strip()
+    if not pending and not (changed and not browse) and not said:
+        # Out of tool rounds, or the model stopped without a word: never end the turn silent.
+        new.append(await _closing_reply(ctx, writer, convo + new, tools))
+
     if pending:
         route = "switch_prepare"
     elif changed and not browse:
@@ -382,6 +393,21 @@ async def act(state: GenieState, runtime: Rt) -> dict:
         "route": route,
         "clarified": False,
     }
+
+
+async def _closing_reply(ctx, writer, convo: list[BaseMessage], tools: list[dict]) -> AIMessage:
+    """One more call that must answer from the results so far; tool calls in it are ignored.
+    Falls back to a fixed reply if the model still says nothing."""
+    _status("Writing a reply…")
+    nudge = HumanMessage(id=f"{CHECK_PREFIX}{uuid.uuid4().hex}", content=prompts.CLOSE)
+    parts: list[str] = []
+    async for chunk in ctx.llm.act([*convo, nudge], tools, ctx.metrics):
+        if text := _chunk_text(chunk):
+            writer({"type": "text", "delta": text})
+            parts.append(text)
+    if "".join(parts).strip():
+        return AIMessage(content="".join(parts))
+    return _say(prompts.NOTHING_FOUND)
 
 
 # ---------- request limits, checked in code before any preview ----------

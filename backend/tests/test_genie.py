@@ -6,7 +6,9 @@ import json
 import pytest
 from sqlalchemy import func, select
 
+from app.agent import prompts
 from app.agent.tools import asgi_mcp_factory
+from app.core.config import get_settings
 from app.db.models import GenieRun, Order
 from app.db.session import SessionLocal
 from app.main import app
@@ -462,3 +464,32 @@ async def test_yes_to_a_suggestion_follows_it_and_keeps_limits(client, llm, user
     await say(client, user, "yes", t.thread)
     system = llm.act_calls[-1][0].content
     assert "within 30 min" in system  # the original limit survives the "yes"
+
+
+PRAWN_SEARCH = [("search_restaurants", {"q": "prawn curry", "allowed_only": True})]
+
+
+async def test_out_of_tool_rounds_still_ends_with_a_reply(client, llm, user):
+    llm.on("I want prawn curry", "order", has_food_signal=True, dish_query="prawn curry")
+    rounds = get_settings().genie_max_tool_rounds
+    llm.script(*[PRAWN_SEARCH] * rounds, "Prawn curry has shellfish; try paneer butter masala.")
+    t = await say(client, user, "I want prawn curry")
+    # +1: the router looks the dish up once (ambiguity check) before act runs
+    assert t.tools.count("search_restaurants") == rounds + 1
+    assert "paneer butter masala" in t.text  # the closing call answered from the results
+    assert t.done["outcome"] == "answered"
+
+
+async def test_silent_model_gets_a_fixed_reply(client, llm, user):
+    llm.on("I want prawn curry", "order", has_food_signal=True, dish_query="prawn curry")
+    llm.script(PRAWN_SEARCH, "", "")  # stops without a word, and again when asked to reply
+    t = await say(client, user, "I want prawn curry")
+    assert prompts.NOTHING_FOUND in t.text
+
+
+async def test_profile_budget_is_a_default_not_a_limit(client, llm, user):
+    llm.on("a masala dosa", "order", has_food_signal=True)
+    llm.script(ADD_DOSA, "Added.")
+    await say(client, user, "a masala dosa")
+    system = llm.act_calls[0][0].content
+    assert "default budget INR 500 (a default preference, not a limit" in system

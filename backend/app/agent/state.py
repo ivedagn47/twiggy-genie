@@ -41,7 +41,8 @@ class Intent(BaseModel):
 
     intent: IntentKind = Field(
         description=(
-            "order: wants food added to the cart (find + add). "
+            "order: wants food added to the cart (find + add), including vague wishes with "
+            "nothing specific ('something nice', 'I'm hungry', 'surprise me'). "
             "browse: only wants to see options, not order yet. "
             "edit_cart: change items already in the cart (quantity, remove, swap). "
             "view_cart: wants to see the cart. checkout: wants to order what's already in the cart. "
